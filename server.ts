@@ -16153,6 +16153,13 @@ async function sendCustomerWebPushToTargets(
             err && typeof err === 'object' && 'statusCode' in err
               ? Number((err as { statusCode?: unknown }).statusCode)
               : 0;
+          const errBody =
+            err && typeof err === 'object' && 'body' in err
+              ? String((err as { body?: unknown }).body || '')
+              : '';
+          console.warn(
+            `[WebPush][Customer] Delivery failed (status=${statusCode || 'unknown'}): ${errBody || (err instanceof Error ? err.message : String(err))}`
+          );
           if (statusCode === 404 || statusCode === 410 || statusCode === 403) {
             expiredEndpoints.push(sub.endpoint);
           }

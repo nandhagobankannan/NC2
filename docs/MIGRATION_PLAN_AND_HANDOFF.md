@@ -1,0 +1,96 @@
+# Neydhal Clothing — Migration Plan & Session Handoff
+
+Save this document in Git so that if you move this repository to another Google AI Studio account (or a new session), you can pick up **exactly where you left off** without repeating completed work.
+
+---
+
+## 1. Confirmed Decisions (Do Not Change Without Asking)
+
+- **Migration Sequence:** PostgreSQL backend first (**Phase 1 — DONE**), then convert the 22 standalone `.html` pages into **React 19 + TypeScript + Vite + React Router + Tailwind CSS 4** in phases (**Phases 2–4 — PENDING**).
+- **Database Engine & OS:** **PostgreSQL 18 Community Edition** on **Ubuntu 26.04** (matches WSL `psql 18.7` for local testing and AWS EC2 target for production).
+- **Database Outage Behavior:** **Fail loudly** (`503 DB_UNAVAILABLE`) when PostgreSQL is unconfigured or unreachable — never silently fall back to local `.data/` JSON files pretending saves worked.
+- **Storage & External Services:** Keep **Cloudflare R2** (direct S3 SigV4 signing), **Razorpay**, **Google OAuth 2.0 Direct**, **PDFKit**, **Sharp**, **Web Push (VAPID)**, **ST Courier tracking**, and **SSE live updates** unchanged.
+- **Hosting Model:** **AWS Ubuntu 26.04 + Nginx + PM2** in **single-process `fork` mode** (required because SSE client lists, caches, rate limits, and the 45-minute ST Courier refresh timer live in memory).
+- **Visual Identity:** **Preserve the existing purple and gold boutique design** throughout the React conversion:
+  - Surfaces: `#FAF7FC` (`ivory`), `#FDFBF7` (`ivory-warm`), `#F3ECF8` (`sand`), `#E2D6EC` (`stonewarm`), `#FAF4E8` (`champagne`)
+  - Primary: `#431067` (`rosewood`), `#2F094B` (`rosewood-dark`), `#5D1B8C` (`rosewood-light`)
+  - Accents: `#B8863B` (`gold`), `#E3C17D` (`gold-soft`), `#8F621E` (`gold-deep`)
+  - Fonts: **Playfair Display** (headings) + **Inter** (UI, forms, `tabular-nums` prices)
+
+---
+
+## 2. Current Progress Snapshot
+
+### Phase 1 — PostgreSQL 18 Backend, Migration Tracking & Security Hardening ✅ DONE
+**Verified on WSL Ubuntu 26.04 / PostgreSQL 18.7 by user (`migration worked well`).**
+
+Completed files & changes:
+- **`db/schema.postgres.sql`** — Clean PostgreSQL 18 schema for all **20 application tables**, triggers (`set_updated_at()`), and canonical 10-param `rebind_customer_account(...)` function. All Supabase-only roles (`anon`, `authenticated`, `service_role`), RLS, and policies stripped; safe `neydhal_app` least-privilege grants added. Outdated `supabase/migrations/20261212_customer_account_rebinding.sql` intentionally excluded.
+- **`db/migrations/20261224_0001_initial_schema.sql`** — Baseline versioned migration matching `db/schema.postgres.sql`.
+- **`db/pgPool.ts`** — `pg.Pool` wrapper using `DATABASE_URL` / `DATABASE_SSL` / `PG_POOL_MAX`, with PostgREST-compatible type parsers (`OID 1700` `NUMERIC` → JS number, `OID 1082` `DATE` → `'YYYY-MM-DD'` string), `pingPg()`, and `closePgPool()`.
+- **`db/pgQueryAdapter.ts`** — Strictly parameterized (`$1, $2, ...`) query builder matching the subset of Supabase query verbs used in `server.ts` (`select`, `insert`, `upsert`, `update`, `delete`, `eq`, `neq`, `lte`, `lt`, `gte`, `gt`, `like`, `ilike`, `in`, `match`, `or`, `order`, `limit`, `range`, `single`, `maybeSingle`, `rpc('rebind_customer_account')`). Enforces table/column allowlisting and JSON-stringifies all `jsonb` columns (including arrays).
+- **`scripts/migrate.mjs`** — Checksum-tracked migration runner supporting `up`, `status`, and `baseline` using `DATABASE_MIGRATION_URL || DATABASE_URL`, storing applied files and SHA-256 checksums in `public.schema_migrations`.
+- **`scripts/verify-db.mjs`** — Real PostgreSQL 18 smoke test (verifies all 20 tables, `schema_migrations`, `rebind_customer_account`, runs a rolled-back Admin product + Customer bag `INSERT → UPDATE → SELECT`, and prints row counts).
+- **`server.ts`** — Replaced `@supabase/supabase-js` client with `pgDb` (`type SupabaseClient = PgDbClient` alias retained for helper compatibility), updated error diagnostics to PostgreSQL, added `GET /api/health`, added strict `503 DB_UNAVAILABLE` guard for write routes when `!isPgConfigured()`, added `buildCookieAttributes` (`SameSite=Lax` default in production HTTPS, override via `COOKIE_SAME_SITE`), added baseline browser security headers (`X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, production HTTPS `HSTS`, production `Content-Security-Policy: frame-ancestors 'self'`), lowered global JSON body limit to `2mb` (with `28mb` scoped only to `/api/admin/products`, `/api/admin/categories`, `/api/admin/settings`, `/api/admin/notices`, `/api/admin/couriers`, `/api/admin/manual-invoices`), expanded Origin/`Sec-Fetch-Site` CSRF checks to `/api/store/*` write routes, pointed schema viewer route at `db/schema.postgres.sql`, fixed `dist/` path resolution for bundled server, and hooked `closePgPool()` into `shutdown()`.
+- **`package.json`** — Added `build:server` (`esbuild` → `dist-server/server.mjs`), updated `build` (`vite build && npm run build:server`) and `start` (`NODE_ENV=production node dist-server/server.mjs`), and added `db:status`, `db:migrate`, `db:baseline`, `db:verify`.
+- **`.env.example`** — Replaced Supabase vars with `DATABASE_URL=`, `DATABASE_MIGRATION_URL=`, `DATABASE_SSL=`, `PG_POOL_MAX=`, `COOKIE_SAME_SITE=`, plus `APP_URL=` and `GEMINI_API_KEY=`.
+- **Deployment configs** — `deploy/nginx-neydhal.conf` (TLS, security headers, unbuffered SSE on `/api/(store|admin)/events`, legacy redirects) and `deploy/ecosystem.config.cjs` (PM2 single-fork config).
+- **Documentation** — `docs/WINDOWS_WSL_POSTGRESQL_TESTING_GUIDE.md` updated for Ubuntu 26.04 / PostgreSQL 18.7.
+- **Post-migration fix applied** — Added `referrerpolicy="no-referrer"` + `onerror` fallback on Google avatar `<img>` elements in `my-account.html` (`#acct-avatar-img`) and `customer-login.html` (`#rebind-preview-avatar`), fixing avatar blocking caused by `Referrer-Policy: strict-origin-when-cross-origin`.
+
+---
+
+## 3. Remaining Phases (Execute Next)
+
+### Phase 2 — React 19 Shell & Core Storefront Pages (NEXT)
+- Install `react-router-dom`.
+- Build shared React foundation preserving the existing purple & gold Tailwind CSS 4 theme (`Playfair Display` + `Inter`):
+  - Context providers: Customer Auth (cookie-only, no `sessionStorage` bearer tokens), Bag & Wishlist sync, Store bootstrap + live SSE notifications (`/api/store/events`), Toast/Error banner boundary.
+  - Shared UI layout: Header, mobile slide-out Navigation Drawer, Search bar, Notice marquee, Footer (address/social links), Product Card, Carousel.
+  - Enforce `X-Requested-With: XMLHttpRequest` on all mutating `fetch` calls (including `/api/store/*`).
+- Convert core storefront pages to React Router routes (keeping legacy `.html` URLs redirecting cleanly):
+  - Home (`/`), Products (`/products`), Category (`/category`), Search (`/search`), Offer Zone (`/offer-zone`), New Arrivals (`/new-arrivals`), Best Sellers (`/best-sellers`), Banner (`/banner`), Shorts (`/short`), Product Detail (`/product` + preserve `ShipmentTracker` & server-side OpenGraph/meta injection).
+- Verify: `tsc --noEmit`, `vite build`, `esbuild` server build, and test browsing/filtering/reviews against WSL PostgreSQL 18.
+
+### Phase 3 — Checkout, Orders, Account & Login Portals
+- Convert remaining customer & auth pages into React routes:
+  - Checkout / Place Order (`/place-order` with pincode lookup, GST breakdown, Razorpay checkout)
+  - Tax Invoice viewer (`/tax-invoice`)
+  - Wishlist (`/wishlist`), My Orders (`/my-orders` with `ShipmentTracker`), My Account (`/my-account` — **keep `referrerpolicy="no-referrer"` on Google avatars!**)
+  - Login portals: Customer (`/customer-login`), Staff (`/staff-login`), Admin (`/admin-login`)
+  - Legal pages: Policies (`/policies`), Account Deletion (`/account-deletion`)
+- Phase out `nc_cust_bearer_v1` and `nc_admin_bearer_v1` from `sessionStorage` in favor of first-party `HttpOnly; SameSite=Lax` cookies.
+- Verify full checkout/account lifecycle against WSL PostgreSQL 18.
+
+### Phase 4 — Modular Admin & Staff Console + Final Cleanup
+- Break `admin.html` (~2 MB) and `staff.html` into modular React tabs:
+  - Inventory (Products, Categories, Images, Offer Zone, Stock)
+  - Orders & Dispatch (AWB, ST Courier, Refunds, WhatsApp status)
+  - GST Invoices & Archives (Manual B2C/B2B/Credit Notes, PDF/CSV downloads)
+  - Notices, Banners, Shorts, Reviews, Couriers, Customer/Staff/Admin Accounts, Permissions, Notifications, System Settings (remove `#supabase-settings` card).
+- Remove dormant `@supabase/supabase-js` dependency and CDN `<script>` tags from legacy HTML files.
+- Remove legacy Vercel files (`api/index.ts`, `vercel.json`) and unused `isVercel` / `VERCEL_*` code once AWS Ubuntu cutover is complete.
+- Tighten `Content-Security-Policy` (once inline scripts are gone) and run full security & dependency audit.
+- Rename `supabaseConfigured` response flag → `dbConfigured` across server & React client in lockstep.
+
+### Deferred Infrastructure Cutover (On Your AWS Ubuntu 26.04 Server)
+- Provision EC2 (Ubuntu 26.04), install PostgreSQL 18, Node.js 22 LTS, PM2, Nginx, Certbot.
+- Keep ports `3000` and `5432` closed publicly (allow only `22` restricted to your IP, `80`, `443`).
+- Copy `deploy/nginx-neydhal.conf` & `deploy/ecosystem.config.cjs`, create `/var/www/neydhal/.env` (`chmod 600`), run `npm run db:migrate`, `npm run db:verify`, and `pm2 save`.
+- Schedule daily account-deletion purge cron (`/api/cron/purge-deleted-accounts`) and nightly encrypted `pg_dump` backup off-box to a private Cloudflare R2 bucket.
+- Keep Supabase read-only for 7 days as rollback safety before cancelling.
+
+---
+
+## 4. Known Small Follow-Ups to Remember
+- Check whether `supabase/migrations/` and `supabase/schema.sql` should be archived/deleted only **after** AWS Ubuntu cutover succeeds.
+- In `src/admin-google-sheets.ts`, Google Sheets export still uses `firebase/app` + `firebase-applet-config.json` (independent of PostgreSQL/Supabase — keep as-is unless you want to migrate it later).
+- Always run `npm run db:status` and `npm run db:verify` after any schema change, and never edit an already-applied `.sql` file in `db/migrations/`.
+
+---
+
+## 5. Copy-Paste Prompt for a New Google AI Studio Account
+
+After importing this GitHub repo into the new AI Studio account, paste this as your first message:
+
+> Read `docs/MIGRATION_PLAN_AND_HANDOFF.md` carefully. Phase 1 (PostgreSQL 18 backend, `db/pgPool.ts`, `db/pgQueryAdapter.ts`, `scripts/migrate.mjs`, `scripts/verify-db.mjs`, security hardening, and deployment configs) is already complete and verified on my local WSL Ubuntu 26.04 PostgreSQL 18.7 database. Do NOT redo Phase 1 or re-introduce Supabase/Vercel. Let's continue from **Phase 2: React 19 shell & core storefront pages**, preserving our existing purple (`#431067`) and gold (`#B8863B` / `#E3C17D`) visual design, `Playfair Display` + `Inter` fonts, and keeping `referrerpolicy="no-referrer"` on Google avatars.

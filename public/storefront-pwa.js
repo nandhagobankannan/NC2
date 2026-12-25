@@ -729,11 +729,22 @@
         return;
       }
 
+      var expectedKey = urlBase64ToUint8Array(state.pushPublicKey);
       var sub = await state.swRegistration.pushManager.getSubscription();
+      if (sub && sub.options && sub.options.applicationServerKey) {
+        var existingBytes = new Uint8Array(sub.options.applicationServerKey);
+        var keyMismatch =
+          existingBytes.length !== expectedKey.length ||
+          existingBytes.some(function (b, idx) { return b !== expectedKey[idx]; });
+        if (keyMismatch) {
+          await sub.unsubscribe().catch(function () {});
+          sub = null;
+        }
+      }
       if (!sub) {
         sub = await state.swRegistration.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(state.pushPublicKey),
+          applicationServerKey: expectedKey,
         });
       }
 
