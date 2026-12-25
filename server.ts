@@ -4,7 +4,9 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { closePgPool, getPgConnectionHint, isPgConfigured, pingPg } from './db/pgPool.ts';
+import { pgDb, type PgDbClient } from './db/pgQueryAdapter.ts';
+type SupabaseClient = PgDbClient;
 import * as webpush from 'web-push';
 import PDFDocument from 'pdfkit';
 import JSZip from 'jszip';
@@ -55,7 +57,9 @@ const AUTH_STORE_FILE = path.resolve(DATA_DIR, 'admin-auth.json');
 const STAFF_AUTH_STORE_FILE = path.resolve(DATA_DIR, 'staff-auth.json');
 const CUSTOMER_AUTH_STORE_FILE = path.resolve(DATA_DIR, 'customer-auth.json');
 const CUSTOMER_SESSIONS_STORE_FILE = path.resolve(DATA_DIR, 'customer-sessions.json');
-const SCHEMA_SQL_FILE = path.resolve(__dirname, 'supabase', 'schema.sql');
+const SCHEMA_SQL_FILE = fs.existsSync(path.resolve(process.cwd(), 'db', 'schema.postgres.sql'))
+  ? path.resolve(process.cwd(), 'db', 'schema.postgres.sql')
+  : path.resolve(__dirname, 'db', 'schema.postgres.sql');
 const SESSION_SECRET_FILE = path.resolve(DATA_DIR, 'session-secret');
 const SESSION_COOKIE_NAME = 'nc_admin_session';
 const STAFF_SESSION_COOKIE_NAME = 'nc_staff_session';
@@ -112,101 +116,11 @@ function stripWrappingQuotes(raw: string): string {
   return trimmed;
 }
 
-const SUPABASE_URL = stripWrappingQuotes(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-const SUPABASE_SERVICE_ROLE_KEY = stripWrappingQuotes(
-  process.env.SUPABASE_SERVICE_ROLE_KEY || ''
-);
-
-let supabaseAdmin: SupabaseClient | null = null;
-let supabaseInitIssue = '';
-
-function hasNonAsciiHeaderChars(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code < 0x21 || code > 0x7e) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function detectWrongSupabaseKey(key: string): string {
-  if (!key) return '';
-  if (key.includes('\u2022') || /^[•*]+$/.test(key)) {
-    return 'SUPABASE_SERVICE_ROLE_KEY appears to be masked with placeholder bullets ("•"). Replace it with your unmasked secret service_role key from Supabase Project Settings -> API Keys.';
-  }
-  if (hasNonAsciiHeaderChars(key)) {
-    return 'SUPABASE_SERVICE_ROLE_KEY contains invalid or non-ASCII characters. Replace it with your exact secret service_role key from Supabase Project Settings -> API Keys.';
-  }
-  if (key.startsWith('sb_publishable_')) {
-    return 'SUPABASE_SERVICE_ROLE_KEY is set to a Supabase publishable (anon) key. Replace it with your secret service_role key from Supabase Project Settings -> API Keys.';
-  }
-  const parts = key.split('.');
-  if (parts.length === 3) {
-    try {
-      const payloadJson = Buffer.from(parts[1], 'base64url').toString('utf8');
-      const payload = JSON.parse(payloadJson) as { role?: string };
-      if (payload.role && payload.role !== 'service_role') {
-        return `SUPABASE_SERVICE_ROLE_KEY has role "${payload.role}" instead of "service_role". Replace it with the service_role secret key from Supabase Project Settings -> API Keys.`;
-      }
-    } catch {
-      // ignore non-JWT key formats
-    }
-  }
-  return '';
-}
-
-if (SUPABASE_URL || SUPABASE_SERVICE_ROLE_KEY) {
-  if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    supabaseInitIssue = 'Both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set.';
-  } else if (SUPABASE_URL.includes('\u2022') || hasNonAsciiHeaderChars(SUPABASE_URL)) {
-    supabaseInitIssue =
-      'SUPABASE_URL contains masked or invalid characters. Set it to your Project API URL (https://<project-ref>.supabase.co).';
-  } else {
-    const keyIssue = detectWrongSupabaseKey(SUPABASE_SERVICE_ROLE_KEY);
-    if (keyIssue) {
-      supabaseInitIssue = keyIssue;
-    } else {
-      try {
-        const parsed = new URL(SUPABASE_URL);
-        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-          supabaseInitIssue = 'SUPABASE_URL must start with https://';
-        } else if (parsed.hostname === 'supabase.com' && parsed.pathname.includes('/dashboard/')) {
-          supabaseInitIssue =
-            'SUPABASE_URL appears to be your Supabase Dashboard URL. Use the Project API URL (https://<project-ref>.supabase.co) from Project Settings -> Data API.';
-        } else {
-          const isOpaqueSecretKey = SUPABASE_SERVICE_ROLE_KEY.startsWith('sb_secret_');
-          const customServerFetch: typeof fetch | undefined = isOpaqueSecretKey
-            ? (input, init) => {
-                const headers = new Headers(init?.headers);
-                headers.set('apikey', SUPABASE_SERVICE_ROLE_KEY);
-                const authVal = headers.get('Authorization') || headers.get('authorization');
-                if (authVal === `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`) {
-                  headers.delete('Authorization');
-                  headers.delete('authorization');
-                }
-                return fetch(input, { ...init, headers });
-              }
-            : undefined;
-
-          supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-            auth: {
-              persistSession: false,
-              autoRefreshToken: false,
-              detectSessionInUrl: false,
-            },
-            ...(customServerFetch ? { global: { fetch: customServerFetch } } : {}),
-          });
-        }
-      } catch {
-        supabaseInitIssue = 'SUPABASE_URL is not a valid URL (expected https://<project-ref>.supabase.co).';
-      }
-    }
-  }
-}
+const supabaseAdmin: PgDbClient | null = isPgConfigured() ? pgDb : null;
+const supabaseInitIssue = getPgConnectionHint();
 
 if (supabaseInitIssue) {
-  console.warn(`[Supabase config] ${supabaseInitIssue}`);
+  console.warn(`[PostgreSQL config] ${supabaseInitIssue}`);
 }
 
 function isSupabaseEnabled(): boolean {
@@ -1237,21 +1151,25 @@ function getSupabaseDiagnostic(err: unknown): SupabaseDiagnostic {
   let friendlyMessage = rawMessage;
   if (schemaMissing) {
     friendlyMessage =
-      'Supabase database tables not found yet. Run supabase/schema.sql in your Supabase SQL Editor.';
+      'PostgreSQL database tables not found yet. Run "npm run db:migrate" (or execute db/schema.postgres.sql).';
   } else if (lower.includes('permission denied')) {
     friendlyMessage =
-      'Supabase permission denied on table. Re-run the updated supabase/schema.sql (to apply GRANT permissions) and confirm SUPABASE_SERVICE_ROLE_KEY is your secret service_role key.';
+      'PostgreSQL permission denied on table. Confirm grants for neydhal_app in db/schema.postgres.sql and verify DATABASE_URL credentials.';
   } else if (
-    lower.includes('invalid api key') ||
-    lower.includes('jwt') ||
-    lower.includes('apikey') ||
-    code === '401' ||
-    code === '403'
+    lower.includes('password authentication failed') ||
+    code === '28P01' ||
+    code === '28000'
   ) {
     friendlyMessage =
-      'Supabase rejected the key. Verify SUPABASE_SERVICE_ROLE_KEY (use service_role secret key, not anon key).';
-  } else if (lower.includes('fetch failed') || code === 'ENOTFOUND' || code === 'ECONNREFUSED') {
-    friendlyMessage = 'Could not reach SUPABASE_URL. Check that the Project URL is correct.';
+      'PostgreSQL authentication failed. Verify the username and password in DATABASE_URL.';
+  } else if (
+    lower.includes('econnrefused') ||
+    code === 'ENOTFOUND' ||
+    code === 'ECONNREFUSED' ||
+    code === '57P03'
+  ) {
+    friendlyMessage =
+      'Could not reach PostgreSQL. Confirm the PostgreSQL service is running and DATABASE_URL host/port are correct.';
   }
 
   return { code, rawMessage, schemaMissing, friendlyMessage };
@@ -2788,10 +2706,10 @@ function buildCookieAttributes(req: express.Request, cookiePath = '/', maxAgeSec
   if (typeof maxAgeSeconds === 'number') {
     parts.push(`Max-Age=${maxAgeSeconds}`);
   }
-  // Unpartitioned SameSite=None; Secure so cookies set inside top-level OAuth popups
-  // remain readable from the cross-site AI Studio preview iframe.
+  const sameSitePref = stripWrappingQuotes(process.env.COOKIE_SAME_SITE || '').toLowerCase();
+  const useSameSiteNone = sameSitePref === 'none' || (!isProduction && sameSitePref !== 'lax');
   if (isHttpsRequest(req)) {
-    parts.push('HttpOnly', 'Secure', 'SameSite=None');
+    parts.push('HttpOnly', 'Secure', useSameSiteNone ? 'SameSite=None' : 'SameSite=Lax');
   } else {
     parts.push('HttpOnly', 'SameSite=Lax');
   }
@@ -3473,6 +3391,64 @@ function isSameOriginStateChange(req: express.Request): boolean {
   }
 
   return req.get('x-requested-with') === 'XMLHttpRequest';
+}
+
+function isSameOriginStoreRequest(req: express.Request): boolean {
+  const secFetchSite = String(req.get('sec-fetch-site') || '').trim().toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return false;
+  }
+  const allowedHosts = new Set<string>();
+  const addHostHeaderCandidates = (headerVal: string | undefined) => {
+    if (!headerVal) return;
+    headerVal.split(',').forEach((entry) => {
+      const normalized = normalizeHostForSameOrigin(entry);
+      if (normalized) allowedHosts.add(normalized);
+    });
+  };
+  addHostHeaderCandidates(req.get('x-forwarded-host'));
+  addHostHeaderCandidates(req.get('host'));
+
+  const envAppUrl = stripWrappingQuotes(process.env['APP_URL'] || '');
+  let expectedOrigin = '';
+  if (envAppUrl) {
+    try {
+      const parsedAppUrl = new URL(envAppUrl);
+      expectedOrigin = parsedAppUrl.origin;
+      const appHost = normalizeHostForSameOrigin(parsedAppUrl.host);
+      if (appHost) allowedHosts.add(appHost);
+    } catch {
+      expectedOrigin = '';
+    }
+  }
+
+  const origin = req.get('origin');
+  if (origin) {
+    try {
+      const originUrl = new URL(origin);
+      if (originUrl.protocol !== 'http:' && originUrl.protocol !== 'https:') return false;
+      const originHost = normalizeHostForSameOrigin(originUrl.host);
+      const matchesAppUrl = Boolean(expectedOrigin && originUrl.origin === expectedOrigin);
+      const matchesHost = Boolean(originHost && allowedHosts.has(originHost));
+      if (!matchesAppUrl && !matchesHost) return false;
+    } catch {
+      return false;
+    }
+  } else {
+    const referer = req.get('referer');
+    if (referer) {
+      try {
+        const refUrl = new URL(referer);
+        const refHost = normalizeHostForSameOrigin(refUrl.host);
+        const matchesAppUrl = Boolean(expectedOrigin && refUrl.origin === expectedOrigin);
+        const matchesHost = Boolean(refHost && allowedHosts.has(refHost));
+        if (!matchesAppUrl && !matchesHost) return false;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function checkRateLimit(key: string, maxAttempts = 12, windowMs = 15 * 60 * 1000): boolean {
@@ -18491,20 +18467,96 @@ function isValidCronBearerToken(authHeader: unknown): boolean {
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
+  // Baseline browser security headers (keeps framing open outside production for previews)
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (isProduction && isHttpsRequest(req)) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    if (isProduction) {
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'self'");
+    }
+    next();
+  });
+
+  // Scoped JSON body limits: 28mb only for admin upload/content endpoints; 2mb default everywhere else
+  const captureRawBody = (req: express.Request, _res: express.Response, buf: Buffer) => {
+    (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+  };
+  const largeJsonParser = express.json({ limit: '28mb', verify: captureRawBody });
+  const defaultJsonParser = express.json({ limit: '2mb', verify: captureRawBody });
+
   app.use(
-    express.json({
-      limit: '28mb',
-      verify: (req, _res, buf) => {
-        (req as express.Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
-      },
-    })
+    [
+      '/api/admin/products',
+      '/api/admin/categories',
+      '/api/admin/settings',
+      '/api/admin/notices',
+      '/api/admin/couriers',
+      '/api/admin/manual-invoices',
+    ],
+    largeJsonParser
   );
+  app.use(defaultJsonParser);
+
+  // Live PostgreSQL health endpoint (returns 503 loudly when DB is unconfigured or unreachable)
+  app.get('/api/health', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const result = await pingPg();
+    if (!result.ok) {
+      res.status(503).json({
+        ok: false,
+        database: 'postgresql',
+        error: result.error || 'PostgreSQL unavailable',
+      });
+      return;
+    }
+    res.status(200).json({
+      ok: true,
+      database: 'postgresql',
+      version: result.version,
+    });
+  });
+
+  // Strict fail-loud guard: never silently fake writes to local JSON files when PostgreSQL is missing
+  app.use(['/api/admin', '/api/staff', '/api/customer', '/api/store'], (req, res, next) => {
+    if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      next();
+      return;
+    }
+    if (req.path === '/gst/calculate' || req.path.startsWith('/auth/logout')) {
+      next();
+      return;
+    }
+    if (!isPgConfigured()) {
+      res.status(503).json({
+        error: getPgConnectionHint() || 'PostgreSQL database is not configured.',
+        code: 'DB_UNAVAILABLE',
+        supabaseConfigured: false,
+      });
+      return;
+    }
+    next();
+  });
 
   // CSRF / Origin check for state-changing API requests
   app.use(['/api/admin', '/api/staff', '/api/customer'], (req, res, next) => {
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
       if (!isSameOriginStateChange(req)) {
         res.status(403).json({ error: 'Invalid request origin or missing request header.' });
+        return;
+      }
+    }
+    next();
+  });
+  app.use('/api/store', (req, res, next) => {
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      if (!isSameOriginStoreRequest(req)) {
+        res.status(403).json({ error: 'Invalid cross-site request origin.' });
         return;
       }
     }
@@ -28905,10 +28957,14 @@ export function createApiApp(): express.Express {
   // PROTECTED ADMIN STORE & SUPABASE MANAGEMENT ROUTES
   // =========================================================================
   app.get('/api/admin/supabase/schema.sql', requireConsoleAccess('settings_system', 'view'), (_req, res) => {
-    const candidates = [SCHEMA_SQL_FILE, path.resolve(process.cwd(), 'supabase', 'schema.sql')];
+    const candidates = [
+      SCHEMA_SQL_FILE,
+      path.resolve(process.cwd(), 'db', 'schema.postgres.sql'),
+      path.resolve(process.cwd(), 'supabase', 'schema.sql'),
+    ];
     const resolvedSchema = candidates.find((candidate) => fs.existsSync(candidate));
     if (!resolvedSchema) {
-      res.status(404).send('-- schema.sql not found');
+      res.status(404).send('-- schema.postgres.sql not found');
       return;
     }
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
@@ -36614,7 +36670,12 @@ async function startServer(): Promise<void> {
   let viteServer: { close: () => Promise<void> } | null = null;
 
   if (isProduction) {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDirCandidates = [
+      path.resolve(__dirname, 'dist'),
+      path.resolve(__dirname, '..', 'dist'),
+      path.resolve(process.cwd(), 'dist'),
+    ];
+    const distDir = distDirCandidates.find((d) => fs.existsSync(d)) || path.resolve(process.cwd(), 'dist');
     app.get(htmlRoutePaths, async (req, res, next) => {
       const fileName = HTML_PAGE_FILE_BY_PATH[req.path];
       if (!fileName) {
@@ -36738,6 +36799,7 @@ async function startServer(): Promise<void> {
     Promise.allSettled([
       new Promise<void>((resolve) => httpServer.close(() => resolve())),
       viteServer ? viteServer.close() : Promise.resolve(),
+      closePgPool(),
     ]).finally(() => {
       clearTimeout(forceExitTimer);
       console.log(`Server shut down cleanly (${signal}).`);
