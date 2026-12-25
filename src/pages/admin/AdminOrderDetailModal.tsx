@@ -693,7 +693,7 @@ export const AdminOrderDetailModal: React.FC<AdminOrderDetailModalProps> = ({
                   Dispatch &amp; AWB
                 </button>
               )}
-            {canWriteOrders && stage !== 'Cancelled' && stage !== 'Dispatched' && (
+            {canWriteOrders && stage !== 'Cancelled' && (
               <button
                 type="button"
                 disabled={isBusy}
@@ -703,24 +703,14 @@ export const AdminOrderDetailModal: React.FC<AdminOrderDetailModalProps> = ({
                 Cancel
               </button>
             )}
-            {canWriteOrders && isPaid && !isRefunded && (
+            {canWriteOrders && order.orderStatus === 'Cancelled' && isPaid && !isRefunded && (
               <button
                 type="button"
                 disabled={isBusy}
-                onClick={() => onOpenRefund(order, stage === 'Cancelled' ? 'full' : 'partial')}
-                className="px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg cursor-pointer"
+                onClick={() => onOpenRefund(order, 'full')}
+                className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer"
               >
-                {stage === 'Cancelled' ? 'Process Refund' : 'Partial / Refund'}
-              </button>
-            )}
-            {canWriteOrders && isRefunded && isPartialRefund && (
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => onOpenRefund(order, 'partial')}
-                className="px-2.5 py-1.5 text-[11px] font-semibold text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded-lg cursor-pointer"
-              >
-                Issue Another Refund
+                Process Refund
               </button>
             )}
           </div>

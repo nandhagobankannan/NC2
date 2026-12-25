@@ -113,6 +113,9 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
   const [cancelReason, setCancelReason] = useState('');
 
   const [refundOrder, setRefundOrder] = useState<AdminOrderSummary | null>(null);
+  const [refundType, setRefundType] = useState<'full' | 'partial'>('full');
+  const [refundSpeed, setRefundSpeed] = useState<'normal' | 'instant'>('normal');
+  const [refundIncludeDelivery, setRefundIncludeDelivery] = useState(true);
   const [refundAmount, setRefundAmount] = useState('');
   const [refundReason, setRefundReason] = useState('');
 
@@ -461,13 +464,24 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
   const handleConfirmRefund = async (ev: React.FormEvent) => {
     ev.preventDefault();
     if (!refundOrder) return;
-    const amt = Number(refundAmount);
-    if (!Number.isFinite(amt) || amt <= 0) {
-      showToast('Enter a valid refund amount.', 'error');
+    if (refundOrder.orderStatus !== 'Cancelled') {
+      showToast('Please cancel the order first before initiating a refund.', 'error');
       return;
     }
     const orderTotal = Number(refundOrder.subtotal || 0);
-    const isPartial = orderTotal > 0 && amt + 0.01 < orderTotal;
+    const amt = Number(refundAmount);
+    if (!Number.isFinite(amt) || amt < 1) {
+      showToast('Enter a valid refund amount (at least ₹1).', 'error');
+      return;
+    }
+    if (orderTotal > 0 && amt > orderTotal + 0.01) {
+      showToast(`Refund amount cannot exceed ₹${formatInrPlain(orderTotal)}.`, 'error');
+      return;
+    }
+    const isPartial = refundType === 'partial' || (orderTotal > 0 && amt + 0.01 < orderTotal);
+    const reasonText =
+      refundReason.trim() ||
+      (isPartial ? 'Partial refund after cancellation' : 'Order cancelled & refunded');
     setBusyOrderId(refundOrder.id);
     try {
       const res = await adminApiRequest<{
@@ -477,14 +491,17 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
         roleHint: session.role,
         onUnauthorized,
         body: {
-          amount: amt,
-          reason: refundReason.trim() || (isPartial ? 'Partial refund' : 'Order refund'),
+          refundAmount: amt,
+          speed: refundSpeed,
+          includeDeliveryCharge: refundIncludeDelivery,
+          creditNoteReason: reasonText,
+          reason: reasonText,
           notifyCustomerPush: true,
         },
       });
       await onRefresh();
       showToast(
-        `${isPartial ? 'Partial refund' : 'Refund'} processed for ${refundOrder.orderNumber || refundOrder.id}.${formatPushSuffix(res?.customerPushNotification)}`,
+        `${refundSpeed === 'instant' ? 'Instant' : 'Normal'} ${isPartial ? 'partial refund' : 'full refund'} initiated for ${refundOrder.orderNumber || refundOrder.id}.${formatPushSuffix(res?.customerPushNotification)}`,
         'success'
       );
       setRefundOrder(null);
@@ -542,11 +559,14 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
 
   const openRefundForOrder = (order: AdminOrderSummary, defaultMode: 'full' | 'partial' = 'full') => {
     setRefundOrder(order);
+    setRefundType(defaultMode);
+    setRefundSpeed('normal');
+    setRefundIncludeDelivery(true);
     const total = Number(order.subtotal || 0);
     setRefundAmount(defaultMode === 'full' && total > 0 ? total.toFixed(2) : '');
     setRefundReason(
       defaultMode === 'partial'
-        ? 'Partial order refund'
+        ? 'Partial refund after cancellation'
         : order.cancellationReason || 'Order cancelled refund'
     );
   };
@@ -1006,7 +1026,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                         Dispatch &amp; AWB
                       </button>
                     )}
-                    {canWriteOrders && stage !== 'Cancelled' && stage !== 'Dispatched' && (
+                    {canWriteOrders && stage !== 'Cancelled' && (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -1017,19 +1037,16 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                       </button>
                     )}
                     {canWriteOrders &&
+                      order.orderStatus === 'Cancelled' &&
                       (order.paymentStatus === 'Paid' || Boolean(order.paidAt)) &&
                       order.paymentStatus !== 'Refunded' && (
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => openRefundForOrder(order, stage === 'Cancelled' ? 'full' : 'partial')}
-                          className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg cursor-pointer ${
-                            stage === 'Cancelled'
-                              ? 'text-white bg-rose-700 hover:bg-rose-800'
-                              : 'text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200'
-                          }`}
+                          onClick={() => openRefundForOrder(order, 'full')}
+                          className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer"
                         >
-                          {stage === 'Cancelled' ? 'Process Refund' : 'Refund / Partial'}
+                          Process Refund
                         </button>
                       )}
                   </div>
@@ -1324,51 +1341,163 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
         );
       })()}
 
-      {/* Refund Modal */}
+      {/* Process Refund Terminal (Razorpay Full/Partial + Normal/Instant) */}
       {refundOrder && (() => {
         const origTotal = Number(refundOrder.subtotal || 0);
+        const delivFee = Math.max(0, Number(refundOrder.deliveryCharge || 0));
+        const itemsOnlyTotal = Math.max(0, origTotal - delivFee);
+        const maxFullAmt = refundIncludeDelivery ? origTotal : itemsOnlyTotal;
         const amtNum = Number(refundAmount);
         const isPartialPreview =
-          Number.isFinite(amtNum) && amtNum > 0 && origTotal > 0 && amtNum + 0.01 < origTotal;
+          refundType === 'partial' ||
+          (Number.isFinite(amtNum) && amtNum > 0 && origTotal > 0 && amtNum + 0.01 < origTotal);
         return (
-          <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 z-[60] bg-black/55 flex items-center justify-center p-4">
             <form
               onSubmit={handleConfirmRefund}
-              className="bg-white border border-stonewarm rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4"
+              className="bg-white border border-stonewarm rounded-2xl shadow-2xl w-full max-w-lg p-5 space-y-4 max-h-[92vh] overflow-y-auto"
             >
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start justify-between gap-2 border-b border-stonewarm pb-3">
                 <div>
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-[#431067]">
+                    Razorpay Refund Terminal
+                  </p>
                   <h2 className="font-display text-xl font-semibold text-stone-900">
-                    Process Razorpay Refund
+                    Process Refund
                   </h2>
                   <p className="text-xs text-stone-600 mt-0.5">
-                    Order <strong>{refundOrder.orderNumber || refundOrder.id}</strong> · Original ₹{formatInrPlain(origTotal)}
+                    Order <strong className="font-mono">{refundOrder.orderNumber || refundOrder.id}</strong> · Paid ₹{formatInrPlain(origTotal)}
+                    {delivFee > 0 ? ` (Items ₹${formatInrPlain(itemsOnlyTotal)} + Shipping ₹${formatInrPlain(delivFee)})` : ''}
                   </p>
                 </div>
-                {Number.isFinite(amtNum) && amtNum > 0 && (
-                  <span
-                    className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full border shrink-0 ${
-                      isPartialPreview
-                        ? 'bg-amber-50 text-amber-800 border-amber-200'
-                        : 'bg-rose-50 text-rose-800 border-rose-200'
+                <button
+                  type="button"
+                  onClick={() => setRefundOrder(null)}
+                  aria-label="Close refund terminal"
+                  className="w-8 h-8 rounded-lg border border-stonewarm bg-ivory hover:bg-sand text-stone-600 flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <i className="fa-solid fa-xmark text-sm" aria-hidden="true" />
+                </button>
+              </div>
+
+              {/* Refund Type: Full vs Partial */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-stone-700">
+                  1. Refund Type
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRefundType('full');
+                      setRefundAmount(maxFullAmt > 0 ? maxFullAmt.toFixed(2) : '');
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      refundType === 'full'
+                        ? 'bg-[#431067] border-[#431067] text-white shadow-sm'
+                        : 'bg-ivory border-stonewarm text-stone-800 hover:border-[#431067]/50'
                     }`}
                   >
-                    {isPartialPreview ? 'Partial Refund' : 'Full Refund'}
-                  </span>
-                )}
+                    <p className="text-xs font-bold">Full Refund</p>
+                    <p className={`text-[11px] mt-0.5 tabular-nums ${refundType === 'full' ? 'text-ivory/80' : 'text-stone-500'}`}>
+                      ₹{formatInrPlain(maxFullAmt)}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRefundType('partial');
+                      if (origTotal > 0 && Number(refundAmount) >= origTotal) {
+                        setRefundAmount('');
+                      }
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      refundType === 'partial'
+                        ? 'bg-amber-600 border-amber-600 text-white shadow-sm'
+                        : 'bg-ivory border-stonewarm text-stone-800 hover:border-amber-500/60'
+                    }`}
+                  >
+                    <p className="text-xs font-bold">Partial Refund</p>
+                    <p className={`text-[11px] mt-0.5 ${refundType === 'partial' ? 'text-amber-50' : 'text-stone-500'}`}>
+                      Custom amount
+                    </p>
+                  </button>
+                </div>
               </div>
+
+              {/* Razorpay Refund Method: Normal vs Instant */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold uppercase tracking-wider text-stone-700">
+                  2. Razorpay Refund Method
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setRefundSpeed('normal')}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      refundSpeed === 'normal'
+                        ? 'bg-emerald-700 border-emerald-700 text-white shadow-sm'
+                        : 'bg-ivory border-stonewarm text-stone-800 hover:border-emerald-500/60'
+                    }`}
+                  >
+                    <p className="text-xs font-bold flex items-center gap-1.5">
+                      <i className="fa-regular fa-clock" aria-hidden="true" />
+                      Normal Refund
+                    </p>
+                    <p className={`text-[10px] mt-0.5 ${refundSpeed === 'normal' ? 'text-emerald-50' : 'text-stone-500'}`}>
+                      5–7 business days · No fee
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRefundSpeed('instant')}
+                    className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                      refundSpeed === 'instant'
+                        ? 'bg-violet-700 border-violet-700 text-white shadow-sm'
+                        : 'bg-ivory border-stonewarm text-stone-800 hover:border-violet-500/60'
+                    }`}
+                  >
+                    <p className="text-xs font-bold flex items-center gap-1.5">
+                      <i className="fa-solid fa-bolt" aria-hidden="true" />
+                      Instant Refund
+                    </p>
+                    <p className={`text-[10px] mt-0.5 ${refundSpeed === 'instant' ? 'text-violet-100' : 'text-stone-500'}`}>
+                      Optimum speed · Minutes*
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {delivFee > 0 && (
+                <label className="flex items-center gap-2 text-xs text-stone-700 bg-ivory border border-stonewarm rounded-lg px-3 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={refundIncludeDelivery}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setRefundIncludeDelivery(next);
+                      if (refundType === 'full') {
+                        const nextFull = next ? origTotal : itemsOnlyTotal;
+                        setRefundAmount(nextFull > 0 ? nextFull.toFixed(2) : '');
+                      }
+                    }}
+                    className="rounded border-stonewarm text-[#431067] focus:ring-[#431067]"
+                  />
+                  <span>
+                    Include Shipping &amp; Packaging charges (₹{formatInrPlain(delivFee)})
+                  </span>
+                </label>
+              )}
+
+              {/* Amount Input */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-semibold text-stone-700">Refund Amount (INR) *</label>
-                  {origTotal > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setRefundAmount(origTotal.toFixed(2))}
-                      className="text-[11px] font-semibold text-[#431067] hover:underline cursor-pointer"
-                    >
-                      Use full ₹{formatInrPlain(origTotal)}
-                    </button>
-                  )}
+                  <label className="text-xs font-semibold text-stone-700">
+                    Refund Amount (INR) *
+                  </label>
+                  <span className="text-[11px] text-stone-500 tabular-nums">
+                    Max ₹{formatInrPlain(origTotal)}
+                  </span>
                 </div>
                 <input
                   type="number"
@@ -1376,25 +1505,48 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                   min="1"
                   max={origTotal > 0 ? origTotal : undefined}
                   required
+                  readOnly={refundType === 'full'}
                   value={refundAmount}
-                  onChange={(e) => setRefundAmount(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg tabular-nums"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRefundAmount(val);
+                    const n = Number(val);
+                    if (Number.isFinite(n) && n > 0 && origTotal > 0 && n + 0.01 < origTotal) {
+                      setRefundType('partial');
+                    }
+                  }}
+                  placeholder={refundType === 'partial' ? 'Enter partial refund amount' : ''}
+                  className={`w-full px-3 py-2 text-sm border border-stonewarm rounded-lg tabular-nums ${
+                    refundType === 'full' ? 'bg-sand/50 text-stone-800' : 'bg-ivory text-stone-900'
+                  }`}
                 />
               </div>
+
+              {/* Reason */}
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Reason</label>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Reason for Refund *</label>
                 <input
                   type="text"
+                  required
                   value={refundReason}
                   onChange={(e) => setRefundReason(e.target.value)}
+                  placeholder="e.g. Order cancelled by customer"
                   className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
                 />
               </div>
-              <p className="text-[11px] text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
-                <i className="fa-solid fa-bell mr-1.5" aria-hidden="true" />
-                Sends a <strong>{isPartialPreview ? 'Partial Refund' : 'Refund'}</strong> Web Push alert to the customer automatically.
-              </p>
-              <div className="flex justify-end gap-2">
+
+              <div className="text-[11px] text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2 space-y-0.5">
+                <p className="font-semibold">
+                  <i className="fa-solid fa-bell mr-1.5" aria-hidden="true" />
+                  {isPartialPreview ? 'Partial Refund' : 'Full Refund'} via Razorpay{' '}
+                  {refundSpeed === 'instant' ? 'Instant' : 'Normal'} Refund
+                </p>
+                <p className="text-sky-800">
+                  Logged automatically in the order Activity Log and sends a customer Web Push alert.
+                </p>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setRefundOrder(null)}
@@ -1404,9 +1556,12 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer"
+                  disabled={busyOrderId === refundOrder.id}
+                  className="px-4 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer disabled:opacity-50"
                 >
-                  {isPartialPreview ? 'Issue Partial Refund' : 'Issue Full Refund'}
+                  {busyOrderId === refundOrder.id
+                    ? 'Initiating…'
+                    : `Initiate ${refundSpeed === 'instant' ? 'Instant' : 'Normal'} ${isPartialPreview ? 'Partial' : 'Full'} Refund`}
                 </button>
               </div>
             </form>

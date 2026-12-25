@@ -32518,6 +32518,16 @@ export function createApiApp(): express.Express {
       const dbUpdate: Record<string, unknown> = {};
       if (patch.orderStatus !== undefined) {
         const rawSt = String(patch.orderStatus);
+        if (
+          rawSt === 'Refunded' &&
+          existingOrderStatus !== 'Cancelled' &&
+          existingOrderStatus !== 'Refunded'
+        ) {
+          res.status(400).json({
+            error: 'Please cancel the order first before initiating a refund.',
+          });
+          return;
+        }
         dbUpdate.order_status = rawSt === 'Paid' ? 'Confirmed' : rawSt;
         if (rawSt === 'Paid' && patch.paymentStatus === undefined) {
           dbUpdate.payment_status = 'Paid';
@@ -33103,6 +33113,13 @@ export function createApiApp(): express.Express {
           return;
         }
 
+        if (mapped.orderStatus !== 'Cancelled') {
+          res.status(400).json({
+            error: 'Please cancel the order first before initiating a refund.',
+          });
+          return;
+        }
+
         if (mapped.paymentStatus !== 'Paid' && !mapped.paidAt && !mapped.razorpayPaymentId) {
           res.status(400).json({
             error: 'Refund can only be triggered for orders that have been paid.',
@@ -33305,15 +33322,14 @@ export function createApiApp(): express.Express {
           notes: creditNoteReason,
         };
 
+        const isPartialRzpRefund = isPartialRefundAmount(refundAmountInr, mapped.subtotal);
+        const refundTypeLabel = isPartialRzpRefund ? 'Partial Refund' : 'Full Refund';
         const existingLog = Array.isArray(existingRow.activity_log) ? [...existingRow.activity_log] : [];
         existingLog.push({
           id: `log-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
           timestamp: refundedAtIso,
-          action:
-            speedChoice === 'instant'
-              ? 'Razorpay Instant Refund & GST Credit Note Issued'
-              : 'Razorpay Normal Refund & GST Credit Note Issued',
-          details: `Credit Note: ${creditNoteNumber} (${creditNoteReason}) · Amount: ₹${refundAmountInr.toLocaleString('en-IN')} (Items ₹${itemsRefunded.toLocaleString('en-IN')} + Delivery ₹${deliveryChargeRefunded.toLocaleString('en-IN')}) · GST Reversed: ₹${creditNoteBreakdown.totals.totalGst.toLocaleString('en-IN')} · Mode: ${modeLabel} · Speed: ${speedProcessed} · Ref No: ${refundDetails.refNumber} · Status: ${refundDetails.razorpayStatus} · By: ${actor.username}`,
+          action: `Razorpay ${speedChoice === 'instant' ? 'Instant' : 'Normal'} ${refundTypeLabel} & GST Credit Note Issued`,
+          details: `Type: ${refundTypeLabel} · Credit Note: ${creditNoteNumber} (${creditNoteReason}) · Amount: ₹${refundAmountInr.toLocaleString('en-IN')} (Items ₹${itemsRefunded.toLocaleString('en-IN')} + Delivery ₹${deliveryChargeRefunded.toLocaleString('en-IN')}) · GST Reversed: ₹${creditNoteBreakdown.totals.totalGst.toLocaleString('en-IN')} · Method: ${modeLabel} · Speed: ${speedProcessed} · Ref No: ${refundDetails.refNumber} · Status: ${refundDetails.razorpayStatus} · By: ${actor.username}`,
         });
 
         const dbUpdate: Record<string, unknown> = {
