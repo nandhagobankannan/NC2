@@ -542,7 +542,7 @@
           <div class="rounded-xl border border-stonewarm bg-ivory p-3.5 space-y-2.5">
             <p class="text-[11px] uppercase tracking-[0.12em] font-semibold text-stone-500">New Registration Data Preview</p>
             <div class="flex items-center gap-2.5 pb-2 border-b border-stonewarm/70">
-              <img id="rebind-preview-avatar" src="" alt="" class="hidden w-8 h-8 rounded-full object-cover border border-stonewarm shrink-0" />
+              <img id="rebind-preview-avatar" src="" alt="" referrerpolicy="no-referrer" class="hidden w-8 h-8 rounded-full object-cover border border-stonewarm shrink-0" />
               <div class="min-w-0">
                 <p class="text-[11px] text-stone-500 font-medium">Google Account</p>
                 <p id="rebind-preview-email" class="text-xs sm:text-sm font-semibold text-stone-900 truncate"></p>
@@ -1240,6 +1240,10 @@
 
           const avatarUrl = typeof preview.avatarUrl === 'string' ? preview.avatarUrl.trim() : '';
           if (/^https:\/\//i.test(avatarUrl)) {
+            els.rebindPreviewAvatar.onerror = () => {
+              els.rebindPreviewAvatar.classList.add('hidden');
+            };
+            els.rebindPreviewAvatar.referrerPolicy = 'no-referrer';
             els.rebindPreviewAvatar.src = avatarUrl;
             els.rebindPreviewAvatar.classList.remove('hidden');
           } else {

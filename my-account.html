@@ -203,7 +203,7 @@
       <div id="account-content" class="hidden space-y-6">
         <section class="bg-white border border-stonewarm rounded-2xl p-5 sm:p-7 shadow-sm flex flex-col sm:flex-row sm:items-start justify-between gap-4">
           <div class="flex items-start gap-3.5 sm:gap-4 min-w-0 flex-1">
-            <img id="acct-avatar-img" src="" alt="" class="hidden w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-stonewarm object-cover shrink-0 mt-0.5" />
+            <img id="acct-avatar-img" src="" alt="" referrerpolicy="no-referrer" class="hidden w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-stonewarm object-cover shrink-0 mt-0.5" />
             <div id="acct-avatar-fallback" class="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#431067] text-gold-soft flex items-center justify-center font-display text-lg sm:text-xl font-bold shrink-0 mt-0.5">N</div>
             <div class="min-w-0 flex-1 space-y-1.5">
               <div class="flex flex-wrap items-center gap-2">
@@ -1366,12 +1366,17 @@
             subtitleEl.appendChild(waSpan);
           }
 
-          if (customer.avatarUrl) {
+          avatarFallback.textContent = (customer.fullName || 'N').charAt(0).toUpperCase();
+          if (customer.avatarUrl && /^https:\/\//i.test(String(customer.avatarUrl).trim())) {
+            avatarImg.onerror = () => {
+              avatarImg.classList.add('hidden');
+              avatarFallback.classList.remove('hidden');
+            };
+            avatarImg.referrerPolicy = 'no-referrer';
             avatarImg.src = customer.avatarUrl;
             avatarImg.classList.remove('hidden');
             avatarFallback.classList.add('hidden');
           } else {
-            avatarFallback.textContent = (customer.fullName || 'N').charAt(0).toUpperCase();
             avatarImg.classList.add('hidden');
             avatarFallback.classList.remove('hidden');
           }
