@@ -79,20 +79,29 @@ export const ALLOWED_POST_LOGIN_PATHS = new Set([
 
 export const LEGACY_UNMIGRATED_PATHS: string[] = [];
 
+const memoryCustTokens: Record<string, string> = {};
+
 export function readCustToken(key: string): string {
   try {
-    return window.sessionStorage.getItem(key) || '';
+    const stored = window.sessionStorage.getItem(key);
+    if (stored) {
+      memoryCustTokens[key] = stored;
+      return stored;
+    }
   } catch {
-    return '';
+    // ignore storage errors in restricted iframes
   }
+  return memoryCustTokens[key] || '';
 }
 
 export function writeCustToken(key: string, value: string): void {
+  if (value) memoryCustTokens[key] = value;
+  else delete memoryCustTokens[key];
   try {
     if (value) window.sessionStorage.setItem(key, value);
     else window.sessionStorage.removeItem(key);
   } catch {
-    // ignore storage errors
+    // ignore storage errors in restricted iframes
   }
 }
 

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { NoticeMarquee } from '../components/NoticeMarquee';
 import { ShippingPackagingSummaryRow } from '../components/ShippingPackagingSummaryRow';
 import { useAuth } from '../context/AuthContext';
 import { useBagWishlist } from '../context/BagWishlistContext';
@@ -1798,8 +1797,6 @@ export const PlaceOrderPage: React.FC = () => {
 
   return (
     <>
-      <NoticeMarquee />
-
       {/* Breadcrumb Strip */}
       <section className="border-b border-stonewarm bg-sand/50">
         <div className="w-full lg:max-w-[94%] 2xl:max-w-[90%] mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">

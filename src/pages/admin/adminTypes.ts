@@ -130,6 +130,25 @@ export interface AdminOrderRefundDetails {
   status?: string;
 }
 
+export interface AdminOrderActivityLogEntry {
+  id?: string;
+  timestamp?: string;
+  action?: string;
+  details?: string;
+  detail?: string;
+  note?: string;
+  message?: string;
+  actor?: string;
+}
+
+export interface AdminOrderCreditNote {
+  number?: string;
+  creditNoteNumber?: string;
+  isPartialRefund?: boolean;
+  reason?: string;
+  date?: string;
+}
+
 export interface AdminOrderSummary {
   id: string;
   orderNumber?: string;
@@ -158,6 +177,8 @@ export interface AdminOrderSummary {
   paymentStatus?: string;
   paymentMode?: string;
   paymentUtr?: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
   paidAt?: string | null;
   toBePacked?: boolean;
   toBePackedAt?: string | null;
@@ -170,9 +191,11 @@ export interface AdminOrderSummary {
   cancellationReason?: string;
   dispatchDetails?: AdminOrderDispatchDetails | null;
   refundDetails?: AdminOrderRefundDetails | null;
+  creditNote?: AdminOrderCreditNote | null;
   assignedStaffId?: string;
   assignedStaffUsername?: string;
   assignedAt?: string | null;
+  activityLog?: AdminOrderActivityLogEntry[];
   items?: AdminOrderItem[];
   createdAt?: string;
 }

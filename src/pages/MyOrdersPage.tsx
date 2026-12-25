@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { ShipmentTracker } from '../../components/ShipmentTracker';
-import { NoticeMarquee } from '../components/NoticeMarquee';
 import { useStore } from '../context/StoreContext';
 import { useToast } from '../context/ToastContext';
 import { CUST_BEARER_KEY, CUSTOMER_ORDERS_KEY, readCustToken, writeCustToken } from '../lib/customerAuth';
@@ -1351,8 +1350,6 @@ export const MyOrdersPage: React.FC = () => {
 
   return (
     <div>
-      <NoticeMarquee />
-
       <section
         aria-labelledby="my-orders-heading"
         className="w-full lg:max-w-[94%] 2xl:max-w-[90%] mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-10 pb-20 lg:pb-16 space-y-6 sm:space-y-8"

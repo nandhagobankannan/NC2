@@ -244,8 +244,8 @@ export const ProductDetailPage: React.FC = () => {
       <section className="w-full lg:max-w-[96%] 2xl:max-w-[94%] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-8 pb-16 space-y-8 sm:space-y-10">
         {/* Main 2-Column Layout matching product.html */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-10 items-start">
-          {/* Left Column: Gallery + Specs Card */}
-          <div className="space-y-4 min-w-0">
+          {/* Left Column: Gallery */}
+          <div className="space-y-4 min-w-0 md:sticky md:top-[132px]">
             <div className="relative aspect-[4/5] rounded-2xl overflow-hidden bg-sand border border-stonewarm shadow-sm group">
               {activeImg ? (
                 <img
@@ -311,62 +311,6 @@ export const ProductDetailPage: React.FC = () => {
                 ))}
               </div>
             )}
-
-            {/* Product Details & Specifications */}
-            <div className="bg-white border border-stonewarm rounded-xl p-4 sm:p-5 space-y-3 text-sm shadow-sm">
-              <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-[#431067]">
-                Product Details &amp; Specifications
-              </h2>
-              {product.description && (
-                <p className="text-sm text-stone-700 leading-relaxed whitespace-pre-line">
-                  {product.description}
-                </p>
-              )}
-              <dl className="grid grid-cols-2 gap-x-4 sm:gap-x-6 gap-y-2.5 pt-3 border-t border-stonewarm/70 text-xs">
-                <div>
-                  <dt className="text-stone-500">Category</dt>
-                  <dd className="font-semibold text-stone-900 mt-0.5">
-                    {isSaree ? 'Handloom Saree' : 'Tailored Blouse'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-stone-500">Collection</dt>
-                  <dd className="font-semibold text-stone-900 mt-0.5">{product.subcategory}</dd>
-                </div>
-                <div>
-                  <dt className="text-stone-500">Fabric / Weave</dt>
-                  <dd className="font-semibold text-stone-900 mt-0.5">{product.fabric}</dd>
-                </div>
-                <div>
-                  <dt className="text-stone-500">SKU Code</dt>
-                  <dd className="font-mono font-semibold text-[#431067] mt-0.5">{product.sku}</dd>
-                </div>
-                {isSaree && (
-                  <>
-                    <div>
-                      <dt className="text-stone-500">Saree Length</dt>
-                      <dd className="font-semibold text-stone-900 mt-0.5">{sareeLengthVal}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-stone-500">Blouse Option</dt>
-                      <dd
-                        className={`font-semibold mt-0.5 ${
-                          withBlouse ? 'text-emerald-700' : 'text-amber-700'
-                        }`}
-                      >
-                        {sareeBlouseText}
-                      </dd>
-                    </div>
-                  </>
-                )}
-                <div className="col-span-2 pt-1">
-                  <dt className="text-stone-500">Availability</dt>
-                  <dd className="font-medium text-stone-800 mt-0.5 leading-relaxed">
-                    {availabilityBreakdown}
-                  </dd>
-                </div>
-              </dl>
-            </div>
           </div>
 
           {/* Right Column: Info, Variants, Size Picker, Bag Stepper, Return Policy */}
@@ -653,6 +597,62 @@ export const ProductDetailPage: React.FC = () => {
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Product Details & Specifications (always below Product Info & Purchase across all devices) */}
+            <div className="bg-white border border-stonewarm rounded-xl p-4 sm:p-5 space-y-3 text-sm shadow-sm">
+              <h2 className="text-xs font-bold uppercase tracking-[0.14em] text-[#431067]">
+                Product Details &amp; Specifications
+              </h2>
+              {product.description && (
+                <p className="text-sm text-stone-700 leading-relaxed whitespace-pre-line">
+                  {product.description}
+                </p>
+              )}
+              <dl className="grid grid-cols-2 gap-x-4 sm:gap-x-6 gap-y-2.5 pt-3 border-t border-stonewarm/70 text-xs">
+                <div>
+                  <dt className="text-stone-500">Category</dt>
+                  <dd className="font-semibold text-stone-900 mt-0.5">
+                    {isSaree ? 'Handloom Saree' : 'Tailored Blouse'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-stone-500">Collection</dt>
+                  <dd className="font-semibold text-stone-900 mt-0.5">{product.subcategory}</dd>
+                </div>
+                <div>
+                  <dt className="text-stone-500">Fabric / Weave</dt>
+                  <dd className="font-semibold text-stone-900 mt-0.5">{product.fabric}</dd>
+                </div>
+                <div>
+                  <dt className="text-stone-500">SKU Code</dt>
+                  <dd className="font-mono font-semibold text-[#431067] mt-0.5">{product.sku}</dd>
+                </div>
+                {isSaree && (
+                  <>
+                    <div>
+                      <dt className="text-stone-500">Saree Length</dt>
+                      <dd className="font-semibold text-stone-900 mt-0.5">{sareeLengthVal}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-stone-500">Blouse Option</dt>
+                      <dd
+                        className={`font-semibold mt-0.5 ${
+                          withBlouse ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {sareeBlouseText}
+                      </dd>
+                    </div>
+                  </>
+                )}
+                <div className="col-span-2 pt-1">
+                  <dt className="text-stone-500">Availability</dt>
+                  <dd className="font-medium text-stone-800 mt-0.5 leading-relaxed">
+                    {availabilityBreakdown}
+                  </dd>
+                </div>
+              </dl>
             </div>
 
             {/* Return Policy Card (Exact copy from product.html) */}

@@ -2717,7 +2717,11 @@ function buildCookieAttributes(req: express.Request, cookiePath = '/', maxAgeSec
   const sameSitePref = stripWrappingQuotes(process.env.COOKIE_SAME_SITE || '').toLowerCase();
   const useSameSiteNone = sameSitePref === 'none' || (!isProduction && sameSitePref !== 'lax');
   if (isHttpsRequest(req)) {
-    parts.push('HttpOnly', 'Secure', useSameSiteNone ? 'SameSite=None' : 'SameSite=Lax');
+    if (useSameSiteNone) {
+      parts.push('HttpOnly', 'Secure', 'SameSite=None', 'Partitioned');
+    } else {
+      parts.push('HttpOnly', 'Secure', 'SameSite=Lax');
+    }
   } else {
     parts.push('HttpOnly', 'SameSite=Lax');
   }
@@ -2827,6 +2831,7 @@ async function issueCustomerSession(
   const refreshTokenHash = hashTokenSha256(refreshSecret);
   const userAgent = String(req.get('user-agent') || '').slice(0, 240);
 
+  let persistedToDb = false;
   if (supabaseAdmin && customerSessionsTableSupported) {
     try {
       const { error } = await supabaseAdmin.from('customer_sessions').insert([
@@ -2840,14 +2845,18 @@ async function issueCustomerSession(
           created_at: nowIso,
         },
       ]);
-      if (error && isMissingTableNamedError(error, 'customer_sessions')) {
-        customerSessionsTableSupported = false;
+      if (error) {
+        if (isMissingTableNamedError(error, 'customer_sessions')) {
+          customerSessionsTableSupported = false;
+        }
+      } else {
+        persistedToDb = true;
       }
     } catch {
-      // Fallback handled by sv version token + local session store
+      // Fallback handled by sv version token + local session store below
     }
   }
-  if (!supabaseAdmin || !customerSessionsTableSupported) {
+  if (!persistedToDb) {
     const existing = readLocalCustomerSessions();
     existing.push({
       id: sessionId,
@@ -16305,7 +16314,7 @@ async function sendOrderWebPushToCustomer(
     body = opts.customMessage.trim().slice(0, 220);
   }
 
-  const targetUrl = `/my-orders.html?order=${encodeURIComponent(orderRef)}`;
+  const targetUrl = `/my-orders?order=${encodeURIComponent(orderRef)}`;
   const { sent, total } = await sendCustomerWebPushToTargets(
     targetSubs,
     {
@@ -16329,6 +16338,24 @@ async function sendOrderWebPushToCustomer(
     ...(sent === 0 && total > 0
       ? { warning: 'Order alert could not be delivered to the customer’s browser.' }
       : {}),
+  };
+}
+
+function buildOrderWebPushLogEntry(
+  stageLabel: string,
+  pushResult: OrderWebPushResult
+): Record<string, unknown> {
+  const details =
+    pushResult.sent > 0
+      ? `Sent "${stageLabel}" Web Push to ${pushResult.sent}/${pushResult.total} subscribed device(s).`
+      : pushResult.warning
+        ? `"${stageLabel}" Web Push skipped — ${pushResult.warning}`
+        : `"${stageLabel}" Web Push not delivered (no active customer browser subscription).`;
+  return {
+    id: `log-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    timestamp: new Date().toISOString(),
+    action: pushResult.sent > 0 ? 'Customer Web Push Sent' : 'Customer Web Push Skipped',
+    details,
   };
 }
 
@@ -22119,56 +22146,76 @@ export function createApiApp(): express.Express {
       let gstCategories: GstCategoryRule[] = [...DEFAULT_GST_CATEGORIES];
       const productMap = new Map<string, ReturnType<typeof normalizeServerProduct>>();
 
+      let usingDbFallback = !supabaseAdmin;
       if (supabaseAdmin) {
-        const now = Date.now();
-        const warmSettings =
-          rawSettingsCache &&
-          now - rawSettingsCache.cachedAt < ORDER_LOOKUP_CACHE_TTL_MS &&
-          rawSettingsCache.row.delivery_state_prices !== undefined
-            ? rawSettingsCache.row
-            : null;
-        const fetchProds = async () => {
-          if (requestedProductIds.length === 0) return [] as Record<string, unknown>[];
-          let q = await supabaseAdmin!
-            .from('products')
-            .select(getProductColumns('list'))
-            .in('id', requestedProductIds)
-            .limit(MAX_PAGE_LIMIT);
-          for (let attempt = 0; attempt < 5 && q.error && detectAndDisableUnsupportedProductColumn(q.error); attempt += 1) {
-            q = await supabaseAdmin!
+        try {
+          const now = Date.now();
+          const warmSettings =
+            rawSettingsCache &&
+            now - rawSettingsCache.cachedAt < ORDER_LOOKUP_CACHE_TTL_MS &&
+            rawSettingsCache.row.delivery_state_prices !== undefined
+              ? rawSettingsCache.row
+              : null;
+          const fetchProds = async () => {
+            if (requestedProductIds.length === 0) return [] as Record<string, unknown>[];
+            let q = await supabaseAdmin!
               .from('products')
               .select(getProductColumns('list'))
               .in('id', requestedProductIds)
               .limit(MAX_PAGE_LIMIT);
-          }
-          if (q.error) throw q.error;
-          return (q.data || []) as Record<string, unknown>[];
-        };
+            for (let attempt = 0; attempt < 5 && q.error && detectAndDisableUnsupportedProductColumn(q.error); attempt += 1) {
+              q = await supabaseAdmin!
+                .from('products')
+                .select(getProductColumns('list'))
+                .in('id', requestedProductIds)
+                .limit(MAX_PAGE_LIMIT);
+            }
+            if (q.error) throw q.error;
+            return (q.data || []) as Record<string, unknown>[];
+          };
 
-        const [freshRows, fetchedSettings, fetchedGstCats] = await Promise.all([
-          fetchProds(),
-          warmSettings ? Promise.resolve(warmSettings) : fetchStoreSettingsRow(supabaseAdmin, 'public'),
-          fetchGstCategories(supabaseAdmin),
-        ]);
-        settingsRow = (fetchedSettings || settingsRow) as Record<string, unknown>;
-        gstCategories = fetchedGstCats;
-        const fallbackImagesMap = extractFallbackProductImagesMap(settingsRow);
-        const fallbackColorVariantsMap = extractFallbackProductColorVariantsMap(settingsRow);
-        const fallbackOfferZoneSet = extractFallbackOfferZoneSet(settingsRow);
-        const fallbackSareeAttrsMap = extractFallbackSareeAttrsMap(settingsRow);
-        const fallbackGstMap = extractFallbackProductGstMap(settingsRow);
-        freshRows.forEach((row) => {
-          const mergedRow = mergeFallbackProductImagesRow(
-            row,
-            fallbackImagesMap,
-            fallbackColorVariantsMap,
-            fallbackOfferZoneSet,
-            fallbackSareeAttrsMap,
-            fallbackGstMap
+          const [freshRows, fetchedSettings, fetchedGstCats] = await Promise.all([
+            fetchProds(),
+            warmSettings ? Promise.resolve(warmSettings) : fetchStoreSettingsRow(supabaseAdmin, 'public'),
+            fetchGstCategories(supabaseAdmin),
+          ]);
+          settingsRow = (fetchedSettings || settingsRow) as Record<string, unknown>;
+          gstCategories = fetchedGstCats;
+          const fallbackImagesMap = extractFallbackProductImagesMap(settingsRow);
+          const fallbackColorVariantsMap = extractFallbackProductColorVariantsMap(settingsRow);
+          const fallbackOfferZoneSet = extractFallbackOfferZoneSet(settingsRow);
+          const fallbackSareeAttrsMap = extractFallbackSareeAttrsMap(settingsRow);
+          const fallbackGstMap = extractFallbackProductGstMap(settingsRow);
+          freshRows.forEach((row) => {
+            const mergedRow = mergeFallbackProductImagesRow(
+              row,
+              fallbackImagesMap,
+              fallbackColorVariantsMap,
+              fallbackOfferZoneSet,
+              fallbackSareeAttrsMap,
+              fallbackGstMap
+            );
+            const norm = normalizeServerProduct(mergedRow);
+            productMap.set(norm.id, norm);
+          });
+        } catch (dbErr) {
+          const diag = getSupabaseDiagnostic(dbErr);
+          if (!isPgReachabilityFailure(diag)) {
+            throw dbErr;
+          }
+          usingDbFallback = true;
+          console.warn(
+            `[GST Calculate] PostgreSQL unreachable (${diag.rawMessage}); using fallback estimate.`
           );
-          const norm = normalizeServerProduct(mergedRow);
-          productMap.set(norm.id, norm);
-        });
+          const snapshot = await getStoreSnapshotForReadFallback();
+          if (snapshot?.data?.gstCategories?.length) {
+            gstCategories = snapshot.data.gstCategories;
+          }
+          DEFAULT_FALLBACK_PRODUCTS.forEach((raw) => {
+            const norm = normalizeServerProduct(raw);
+            productMap.set(norm.id, norm);
+          });
+        }
       } else {
         DEFAULT_FALLBACK_PRODUCTS.forEach((raw) => {
           const norm = normalizeServerProduct(raw);
@@ -22177,12 +22224,12 @@ export function createApiApp(): express.Express {
       }
 
       const sellerTaxProfile = extractSellerTaxProfileFromSettingsRow(settingsRow);
-      const shippingGstRule = supabaseAdmin
-        ? extractShippingGstRuleFromSettingsRow(settingsRow)
-        : latestKnownShippingGstRule;
-      const packagingCharges = supabaseAdmin
-        ? extractPackagingChargesFromSettingsRow(settingsRow)
-        : latestKnownPackagingCharges;
+      const shippingGstRule = usingDbFallback
+        ? latestKnownShippingGstRule
+        : extractShippingGstRuleFromSettingsRow(settingsRow);
+      const packagingCharges = usingDbFallback
+        ? latestKnownPackagingCharges
+        : extractPackagingChargesFromSettingsRow(settingsRow);
       const effectiveShippingState = canonicalState || sellerTaxProfile.state || SELLER_DEFAULT_STATE;
       const isEstimate = !canonicalState;
 
@@ -22225,7 +22272,7 @@ export function createApiApp(): express.Express {
             gstCategoryId: prod.gst_category_id,
             hsnCode: prod.hsn_code,
           });
-        } else if (!supabaseAdmin) {
+        } else if (usingDbFallback) {
           const fallbackCategory = String(rec.category || 'blouse').toLowerCase() === 'saree' ? 'saree' : 'blouse';
           const rawUnit = Number(rec.unitPrice ?? rec.inclusiveUnitPrice ?? rec.price ?? 0);
           if (!Number.isFinite(rawUnit) || rawUnit <= 0) {
@@ -22267,7 +22314,7 @@ export function createApiApp(): express.Express {
         const estRate = Number(statePrices[effectiveShippingState]);
         deliveryCharge = Number.isFinite(estRate) && estRate >= 0 ? Math.round(estRate) : defaultRate;
       }
-      if (!supabaseAdmin && body.deliveryCharge !== undefined) {
+      if (usingDbFallback && body.deliveryCharge !== undefined) {
         const clientDelivery = Number(body.deliveryCharge);
         if (Number.isFinite(clientDelivery) && clientDelivery >= 0 && clientDelivery <= 50000) {
           deliveryCharge = Math.round(clientDelivery * 100) / 100;
@@ -22279,7 +22326,7 @@ export function createApiApp(): express.Express {
 
       const totalCalcUnits = calcItems.reduce((sum, it) => sum + Math.max(1, Number(it.quantity) || 1), 0);
       let packagingCharge = computePackagingChargeAmount(packagingCharges, totalCalcUnits);
-      if (!supabaseAdmin && body.packagingCharge !== undefined) {
+      if (usingDbFallback && body.packagingCharge !== undefined) {
         const clientPkg = Number(body.packagingCharge);
         if (Number.isFinite(clientPkg) && clientPkg >= 0 && clientPkg <= 50000) {
           packagingCharge = Math.round(clientPkg * 100) / 100;
@@ -22310,7 +22357,18 @@ export function createApiApp(): express.Express {
         ...breakdown,
       });
     } catch (err) {
-      console.error('GST calculation failed:', err);
+      const diag = getSupabaseDiagnostic(err);
+      if (isPgReachabilityFailure(diag)) {
+        console.warn(`[GST Calculate] Database unavailable: ${diag.rawMessage}`);
+        res.status(503).json({
+          error:
+            diag.friendlyMessage ||
+            'Database is currently unavailable. Please try again shortly.',
+          code: 'DB_UNAVAILABLE',
+        });
+        return;
+      }
+      console.error(`GST calculation failed: ${diag.rawMessage}`);
       res.status(500).json({ error: 'Could not compute GST breakdown right now.' });
     }
   });
@@ -23565,6 +23623,15 @@ export function createApiApp(): express.Express {
       });
     } catch (err) {
       const diag = getSupabaseDiagnostic(err);
+      if (isPgReachabilityFailure(diag)) {
+        console.warn(`Razorpay order creation skipped — database unreachable: ${diag.rawMessage}`);
+        res.status(503).json({
+          error:
+            'Database is currently unavailable. Please start PostgreSQL (or connect a reachable database) before placing an order.',
+          code: 'DB_UNAVAILABLE',
+        });
+        return;
+      }
       console.error(`Razorpay order creation failed: ${diag.rawMessage}`);
       res.status(500).json({ error: diag.friendlyMessage || 'Could not initiate payment. Please try again.' });
     }
@@ -25906,11 +25973,11 @@ export function createApiApp(): express.Express {
       const statusChanged = prevStatus !== nextStatus;
       let customerPushNotification: OrderWebPushResult | null = null;
 
-      if (statusChanged && req.body?.notifyCustomerPush === true) {
+      if (statusChanged && req.body?.notifyCustomerPush !== false) {
         const stageLabel =
-          nextStatus === 'Confirmed'
+          nextStatus === 'Paid' || nextStatus === 'Confirmed'
             ? 'Confirmed and Paid'
-            : nextStatus === 'Dispatched'
+            : nextStatus === 'Shipped' || nextStatus === 'Dispatched'
             ? 'Dispatched'
             : nextStatus === 'Cancelled'
             ? 'Cancelled'
@@ -25922,6 +25989,16 @@ export function createApiApp(): express.Express {
             console.warn('[CustomerPush] Staff order update push failed:', pushErr);
             return { sent: 0, total: 0, warning: 'Could not send customer browser notification.' };
           });
+          const withPushLog = [
+            ...nextLog,
+            buildOrderWebPushLogEntry(stageLabel, customerPushNotification),
+          ].slice(-120);
+          clientOrder.activityLog = withPushLog;
+          await supabaseAdmin
+            .from('orders')
+            .update({ activity_log: withPushLog })
+            .eq('id', orderId)
+            .then(() => undefined, () => undefined);
         }
       }
 
@@ -32707,6 +32784,102 @@ export function createApiApp(): express.Express {
           }
           return true;
         });
+      } else {
+        const autoLog: unknown[] = Array.isArray(dbUpdate.activity_log)
+          ? [...(dbUpdate.activity_log as unknown[])]
+          : [...existingActivityLog];
+        const prevSt = String(existingMappedOrder?.orderStatus || existingOrderStatus || '').trim();
+        const nextSt = String(dbUpdate.order_status || prevSt).trim();
+        const prevPay = String(existingMappedOrder?.paymentStatus || existingPaymentStatus || '').trim();
+        const nextPay = String(dbUpdate.payment_status || prevPay).trim();
+        const actorTag = `@${actor.username} (${actor.role === 'admin' ? 'Admin' : 'Staff'})`;
+        const pushAuto = (action: string, details: string) => {
+          autoLog.push({
+            id: `log-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+            timestamp: new Date().toISOString(),
+            action,
+            details,
+          });
+        };
+
+        if (
+          nextSt === 'Confirmed' &&
+          (prevSt !== 'Confirmed' || (nextPay === 'Paid' && prevPay !== 'Paid'))
+        ) {
+          const modeTxt = String(dbUpdate.payment_mode ?? patch.paymentMode ?? '').trim();
+          const utrTxt = String(dbUpdate.payment_utr ?? patch.paymentUtr ?? '').trim();
+          const bits = [
+            modeTxt ? `Mode: ${modeTxt}` : '',
+            utrTxt ? `Ref: ${utrTxt}` : '',
+            `By ${actorTag}`,
+          ].filter(Boolean);
+          pushAuto('Order Confirmed & Paid', bits.join(' · '));
+        }
+        if (nextSt === 'Dispatched' && prevSt !== 'Dispatched') {
+          const disp =
+            dbUpdate.dispatch_details && typeof dbUpdate.dispatch_details === 'object'
+              ? (dbUpdate.dispatch_details as Record<string, unknown>)
+              : {};
+          const courierTxt = String(disp.courierName || '').trim();
+          const awbTxt = String(disp.awbNumber || '').trim();
+          const bits = [
+            courierTxt ? `Courier: ${courierTxt}` : '',
+            awbTxt ? `AWB: ${awbTxt}` : '',
+            `By ${actorTag}`,
+          ].filter(Boolean);
+          pushAuto('Order Dispatched', bits.join(' · '));
+        } else if (patch.dispatchDetails && prevSt === 'Dispatched') {
+          const disp =
+            dbUpdate.dispatch_details && typeof dbUpdate.dispatch_details === 'object'
+              ? (dbUpdate.dispatch_details as Record<string, unknown>)
+              : {};
+          const courierTxt = String(disp.courierName || '').trim();
+          const awbTxt = String(disp.awbNumber || '').trim();
+          const bits = [
+            courierTxt ? `Courier: ${courierTxt}` : '',
+            awbTxt ? `AWB: ${awbTxt}` : '',
+            `Updated by ${actorTag}`,
+          ].filter(Boolean);
+          pushAuto('Dispatch Details Updated', bits.join(' · '));
+        }
+        if (nextSt === 'Cancelled' && prevSt !== 'Cancelled') {
+          const reasonTxt = String(dbUpdate.cancellation_reason ?? patch.cancellationReason ?? '').trim();
+          const bits = [
+            reasonTxt ? `Reason: ${reasonTxt}` : 'Cancelled',
+            `By ${actorTag}`,
+          ];
+          pushAuto('Order Cancelled', bits.join(' · '));
+        }
+        if (
+          (nextSt === 'Refunded' && prevSt !== 'Refunded') ||
+          (wantsRefundPatch && patch.refundDetails && typeof patch.refundDetails === 'object')
+        ) {
+          const rd =
+            dbUpdate.refund_details && typeof dbUpdate.refund_details === 'object'
+              ? (dbUpdate.refund_details as Record<string, unknown>)
+              : {};
+          const rAmt = Number(rd.amount || 0);
+          const isPart =
+            rAmt > 0 && isPartialRefundAmount(rAmt, Number(existingMappedOrder?.subtotal || 0));
+          const rReason = String(rd.creditNoteReason || rd.reason || rd.notes || '').trim();
+          const rMode = String(rd.mode || '').trim();
+          const bits = [
+            rAmt > 0 ? `Amount: ₹${rAmt.toLocaleString('en-IN')}` : '',
+            rMode ? `Mode: ${rMode}` : '',
+            rReason ? `Reason: ${rReason}` : '',
+            `By ${actorTag}`,
+          ].filter(Boolean);
+          pushAuto(isPart ? 'Partial Refund Processed' : 'Order Refund Processed', bits.join(' · '));
+        }
+
+        const manualNote = typeof patch.logNote === 'string' ? patch.logNote.trim().slice(0, 500) : '';
+        if (manualNote) {
+          pushAuto('Internal Note', `${manualNote} · By ${actorTag}`);
+        }
+
+        if (autoLog.length !== existingActivityLog.length) {
+          dbUpdate.activity_log = autoLog.slice(-120);
+        }
       }
 
       if (Object.keys(dbUpdate).length === 0) {
@@ -32794,7 +32967,7 @@ export function createApiApp(): express.Express {
       }
 
       let customerPushNotification: OrderWebPushResult | null = null;
-      if (nextPushStage && patch.notifyCustomerPush === true) {
+      if (nextPushStage && patch.notifyCustomerPush !== false) {
         customerPushNotification = await sendOrderWebPushToCustomer(clientOrder, nextPushStage, {
           paymentMode: String(clientOrder.paymentMode || ''),
           refundAmount: resolvedRefundAmt,
@@ -32802,6 +32975,15 @@ export function createApiApp(): express.Express {
           console.warn('[CustomerPush] Admin order update push failed:', pushErr);
           return { sent: 0, total: 0, warning: 'Could not send customer browser notification.' };
         });
+        const baseLog = Array.isArray(clientOrder.activityLog) ? [...clientOrder.activityLog] : [];
+        const withPushLog = [
+          ...baseLog,
+          buildOrderWebPushLogEntry(nextPushStage, customerPushNotification),
+        ].slice(-120);
+        clientOrder = { ...clientOrder, activityLog: withPushLog };
+        await executeOrderUpdateWithSchemaFallback(orderId, { activity_log: withPushLog }).catch(
+          () => undefined
+        );
       }
 
       adminVersion += 1;
@@ -33169,10 +33351,9 @@ export function createApiApp(): express.Express {
         };
 
         const clientOrder = mapOrderRowToClient(mergedRow);
-        const prevOrderStatusBeforeRefund = String(existingRow.order_status || '').trim();
         let customerPushNotification: OrderWebPushResult | null = null;
 
-        if (prevOrderStatusBeforeRefund !== 'Refunded' && req.body?.notifyCustomerPush === true) {
+        if (req.body?.notifyCustomerPush !== false) {
           const isPartialRzpRefund =
             Boolean(clientOrder.creditNote && clientOrder.creditNote.isPartialRefund) ||
             isPartialRefundAmount(refundAmountInr, clientOrder.subtotal);
@@ -33183,6 +33364,14 @@ export function createApiApp(): express.Express {
             console.warn('[CustomerPush] Razorpay refund push failed:', pushErr);
             return { sent: 0, total: 0, warning: 'Could not send customer browser notification.' };
           });
+          const withPushLog = [
+            ...existingLog,
+            buildOrderWebPushLogEntry(stageLabel, customerPushNotification),
+          ].slice(-120);
+          clientOrder.activityLog = withPushLog;
+          await executeOrderUpdateWithSchemaFallback(orderId, { activity_log: withPushLog }).catch(
+            () => undefined
+          );
         }
 
         adminVersion += 1;

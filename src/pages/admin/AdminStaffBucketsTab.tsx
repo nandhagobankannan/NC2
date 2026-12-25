@@ -16,6 +16,7 @@ import type {
   AdminOrderSummary,
   StaffBucketMember,
 } from './adminTypes';
+import { AdminOrderDetailModal } from './AdminOrderDetailModal';
 
 interface AdminStaffBucketsTabProps {
   session: AdminConsoleSession;
@@ -116,10 +117,16 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
   const [refundReason, setRefundReason] = useState('');
 
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
   const canWriteOrders = Boolean(session.isPermanent || hasAdminPerm(session, 'staff_buckets', 'write'));
   const canDeleteOrders = Boolean(
     (session.isPermanent || hasAdminPerm(session, 'order_deletion', 'write')) && !orderDeletionLocked
+  );
+
+  const selectedOrder = useMemo(
+    () => (selectedOrderId ? orders.find((o) => o.id === selectedOrderId) || null : null),
+    [orders, selectedOrderId]
   );
 
   useEffect(() => {
@@ -129,6 +136,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
         setBucketScope('ALL');
         setStageFilter('All');
         setSearch(target.orderNumber || target.id);
+        setSelectedOrderId(target.id);
       }
     }
   }, [focusOrderId, orders]);
@@ -228,26 +236,41 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
     }
   };
 
+  const formatPushSuffix = (push?: { sent?: number; total?: number; warning?: string } | null) => {
+    if (!push) return '';
+    if (Number(push.sent) > 0) return ` · Web Push sent (${push.sent})`;
+    if (push.warning) return ` · Push skipped: ${push.warning}`;
+    return '';
+  };
+
   const patchOrder = async (
     order: AdminOrderSummary,
     patch: Record<string, unknown>,
     successMsg: string
-  ) => {
+  ): Promise<boolean> => {
     setBusyOrderId(order.id);
     try {
-      await adminApiRequest(`/api/admin/orders/${encodeURIComponent(order.id)}`, {
+      const res = await adminApiRequest<{
+        customerPushNotification?: { sent?: number; total?: number; warning?: string };
+      }>(`/api/admin/orders/${encodeURIComponent(order.id)}`, {
         method: 'PATCH',
         roleHint: session.role,
         onUnauthorized,
         body: patch,
       });
       await onRefresh();
-      showToast(successMsg, 'success');
+      showToast(`${successMsg}${formatPushSuffix(res?.customerPushNotification)}`, 'success');
+      return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Could not update order.', 'error');
+      return false;
     } finally {
       setBusyOrderId(null);
     }
+  };
+
+  const handleAddLogNote = async (order: AdminOrderSummary, note: string): Promise<boolean> => {
+    return patchOrder(order, { logNote: note }, `Log note added to ${order.orderNumber || order.id}.`);
   };
 
   const handleStagePdfDownload = async (stage: 'ToBePacked' | 'PackedReady' | 'Dispatched') => {
@@ -372,6 +395,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
         paymentMode: markPaidMode.trim() || 'Manual Verification',
         paymentUtr: markPaidUtr.trim(),
         paidAt: new Date().toISOString(),
+        notifyCustomerPush: true,
       },
       `Marked ${markPaidOrder.orderNumber || markPaidOrder.id} as Confirmed & Paid.`
     );
@@ -397,6 +421,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
         dispatchedAt: nowIso,
         toBePacked: false,
         packedReady: false,
+        notifyCustomerPush: true,
         dispatchDetails: {
           courierId: selectedCourier?.id || '',
           courierName,
@@ -425,6 +450,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
         cancelledAt: new Date().toISOString(),
         toBePacked: false,
         packedReady: false,
+        notifyCustomerPush: true,
       },
       `Cancelled order ${cancelOrder.orderNumber || cancelOrder.id}.`
     );
@@ -440,16 +466,27 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
       showToast('Enter a valid refund amount.', 'error');
       return;
     }
+    const orderTotal = Number(refundOrder.subtotal || 0);
+    const isPartial = orderTotal > 0 && amt + 0.01 < orderTotal;
     setBusyOrderId(refundOrder.id);
     try {
-      await adminApiRequest(`/api/admin/orders/${encodeURIComponent(refundOrder.id)}/razorpay-refund`, {
+      const res = await adminApiRequest<{
+        customerPushNotification?: { sent?: number; total?: number; warning?: string };
+      }>(`/api/admin/orders/${encodeURIComponent(refundOrder.id)}/razorpay-refund`, {
         method: 'POST',
         roleHint: session.role,
         onUnauthorized,
-        body: { amount: amt, reason: refundReason.trim() || 'Order refund' },
+        body: {
+          amount: amt,
+          reason: refundReason.trim() || (isPartial ? 'Partial refund' : 'Order refund'),
+          notifyCustomerPush: true,
+        },
       });
       await onRefresh();
-      showToast(`Refund processed for ${refundOrder.orderNumber || refundOrder.id}.`, 'success');
+      showToast(
+        `${isPartial ? 'Partial refund' : 'Refund'} processed for ${refundOrder.orderNumber || refundOrder.id}.${formatPushSuffix(res?.customerPushNotification)}`,
+        'success'
+      );
       setRefundOrder(null);
       setRefundAmount('');
       setRefundReason('');
@@ -469,6 +506,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
         onUnauthorized,
       });
       setConfirmDeleteId(null);
+      setSelectedOrderId((prev) => (prev === order.id ? null : prev));
       await onRefresh();
       showToast(`Deleted order ${order.orderNumber || order.id}.`, 'success');
     } catch (err) {
@@ -476,6 +514,41 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
     } finally {
       setBusyOrderId(null);
     }
+  };
+
+  const openMarkPaidForOrder = (order: AdminOrderSummary) => {
+    setMarkPaidOrder(order);
+    setMarkPaidMode(order.paymentMode || 'UPI / Razorpay');
+    setMarkPaidUtr(order.paymentUtr || '');
+  };
+
+  const openDispatchForOrder = (order: AdminOrderSummary) => {
+    setDispatchOrder(order);
+    setDispatchCourierId(order.dispatchDetails?.courierId || couriers[0]?.id || '');
+    setDispatchCourierName(order.dispatchDetails?.courierName || couriers[0]?.name || '');
+    setDispatchAwb(order.dispatchDetails?.awbNumber || '');
+    setDispatchTrackingLink(
+      order.dispatchDetails?.trackingLink ||
+        couriers[0]?.trackingUrl ||
+        couriers[0]?.tracking_url ||
+        ''
+    );
+  };
+
+  const openCancelForOrder = (order: AdminOrderSummary) => {
+    setCancelOrder(order);
+    setCancelReason('');
+  };
+
+  const openRefundForOrder = (order: AdminOrderSummary, defaultMode: 'full' | 'partial' = 'full') => {
+    setRefundOrder(order);
+    const total = Number(order.subtotal || 0);
+    setRefundAmount(defaultMode === 'full' && total > 0 ? total.toFixed(2) : '');
+    setRefundReason(
+      defaultMode === 'partial'
+        ? 'Partial order refund'
+        : order.cancellationReason || 'Order cancelled refund'
+    );
   };
 
   return (
@@ -718,15 +791,27 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
             const isDispatched = stage === 'Dispatched';
             const showThermalBtn = stage === 'PackedReady' || stage === 'Dispatched';
 
+            const logCount = Array.isArray(order.activityLog) ? order.activityLog.length : 0;
+
             return (
               <article
                 key={order.id}
-                className="bg-white border border-stonewarm rounded-xl p-4 sm:p-5 shadow-sm space-y-3.5"
+                role="button"
+                tabIndex={0}
+                onClick={() => setSelectedOrderId(order.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSelectedOrderId(order.id);
+                  }
+                }}
+                aria-label={`Open order ${order.orderNumber || order.id} details and activity log`}
+                className="bg-white border border-stonewarm hover:border-[#431067]/50 hover:shadow-md rounded-xl p-4 sm:p-5 shadow-sm space-y-3.5 transition-all cursor-pointer group"
               >
                 <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-[#431067]">
+                      <span className="font-mono text-sm font-bold text-[#431067] group-hover:underline">
                         {order.orderNumber || order.id}
                       </span>
                       <span className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full border ${stageInfo.badgeClass}`}>
@@ -749,6 +834,11 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                           @{order.assignedStaffUsername}
                         </span>
                       )}
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-ivory text-stone-600 border border-stonewarm group-hover:bg-sand group-hover:text-[#431067] transition-colors">
+                        <i className="fa-solid fa-clock-rotate-left text-[9px]" aria-hidden="true" />
+                        <span>{logCount > 0 ? `${logCount} log${logCount === 1 ? '' : 's'}` : 'Open & Logs'}</span>
+                        <i className="fa-solid fa-chevron-right text-[8px]" aria-hidden="true" />
+                      </span>
                     </div>
                     <p className="text-sm font-semibold text-stone-900">
                       {order.customerName || 'Customer'}{' '}
@@ -821,7 +911,11 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                 )}
 
                 {/* Action Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-stonewarm/70">
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-stonewarm/70"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
                   <div className="flex flex-wrap items-center gap-1.5">
                     {/* Assignment */}
                     {canWriteOrders && (
@@ -864,11 +958,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => {
-                          setMarkPaidOrder(order);
-                          setMarkPaidMode(order.paymentMode || 'UPI / Razorpay');
-                          setMarkPaidUtr(order.paymentUtr || '');
-                        }}
+                        onClick={() => openMarkPaidForOrder(order)}
                         className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg cursor-pointer"
                       >
                         Mark Paid
@@ -910,18 +1000,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => {
-                          setDispatchOrder(order);
-                          setDispatchCourierId(order.dispatchDetails?.courierId || couriers[0]?.id || '');
-                          setDispatchCourierName(order.dispatchDetails?.courierName || couriers[0]?.name || '');
-                          setDispatchAwb(order.dispatchDetails?.awbNumber || '');
-                          setDispatchTrackingLink(
-                            order.dispatchDetails?.trackingLink ||
-                              couriers[0]?.trackingUrl ||
-                              couriers[0]?.tracking_url ||
-                              ''
-                          );
-                        }}
+                        onClick={() => openDispatchForOrder(order)}
                         className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-[#431067] hover:bg-[#2F094B] rounded-lg cursor-pointer"
                       >
                         Dispatch &amp; AWB
@@ -931,29 +1010,28 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => {
-                          setCancelOrder(order);
-                          setCancelReason('');
-                        }}
+                        onClick={() => openCancelForOrder(order)}
                         className="px-2.5 py-1.5 text-[11px] font-medium text-rose-700 bg-white hover:bg-rose-50 border border-rose-200 rounded-lg cursor-pointer"
                       >
                         Cancel
                       </button>
                     )}
-                    {canWriteOrders && stage === 'Cancelled' && order.paymentStatus !== 'Refunded' && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => {
-                          setRefundOrder(order);
-                          setRefundAmount(String(Number(order.subtotal || 0).toFixed(2)));
-                          setRefundReason(order.cancellationReason || 'Order cancelled refund');
-                        }}
-                        className="px-2.5 py-1.5 text-[11px] font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer"
-                      >
-                        Process Refund
-                      </button>
-                    )}
+                    {canWriteOrders &&
+                      (order.paymentStatus === 'Paid' || Boolean(order.paidAt)) &&
+                      order.paymentStatus !== 'Refunded' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openRefundForOrder(order, stage === 'Cancelled' ? 'full' : 'partial')}
+                          className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-lg cursor-pointer ${
+                            stage === 'Cancelled'
+                              ? 'text-white bg-rose-700 hover:bg-rose-800'
+                              : 'text-rose-800 bg-rose-50 hover:bg-rose-100 border border-rose-200'
+                          }`}
+                        >
+                          {stage === 'Cancelled' ? 'Process Refund' : 'Refund / Partial'}
+                        </button>
+                      )}
                   </div>
 
                   {/* Document & Delete Buttons */}
@@ -1028,7 +1106,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
 
       {/* Mark Paid Modal */}
       {markPaidOrder && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
           <form
             onSubmit={handleConfirmMarkPaid}
             className="bg-white border border-stonewarm rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4"
@@ -1079,7 +1157,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
 
       {/* Dispatch Modal */}
       {dispatchOrder && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
           <form
             onSubmit={handleConfirmDispatch}
             className="bg-white border border-stonewarm rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4"
@@ -1167,7 +1245,7 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
 
       {/* Cancel Modal */}
       {cancelOrder && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
           <form
             onSubmit={handleConfirmCancel}
             className="bg-white border border-stonewarm rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4"
@@ -1203,58 +1281,138 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
         </div>
       )}
 
+      {/* Order Detail & Activity Log Modal */}
+      {selectedOrder && (() => {
+        const stKey = getOrderEffectiveStage(selectedOrder);
+        const stMeta = STAGE_META.find((s) => s.key === stKey) || STAGE_META[0];
+        return (
+          <AdminOrderDetailModal
+            order={selectedOrder}
+            stage={stKey}
+            stageLabel={stMeta.label}
+            stageBadgeClass={stMeta.badgeClass}
+            session={session}
+            staffMembers={staffMembers}
+            canWriteOrders={canWriteOrders}
+            canDeleteOrders={canDeleteOrders}
+            isBusy={busyOrderId === selectedOrder.id}
+            pdfBusyKey={pdfBusyKey}
+            onClose={() => setSelectedOrderId(null)}
+            onAssign={handleAssign}
+            onOpenMarkPaid={openMarkPaidForOrder}
+            onPushToPack={async (ord) => {
+              await patchOrder(
+                ord,
+                { toBePacked: true, toBePackedAt: new Date().toISOString() },
+                `Moved ${ord.orderNumber || ord.id} to To be packed.`
+              );
+            }}
+            onMarkPackedReady={async (ord) => {
+              await patchOrder(
+                ord,
+                { packedReady: true, packedReadyAt: new Date().toISOString(), toBePacked: false },
+                `Moved ${ord.orderNumber || ord.id} to Packed & Ready.`
+              );
+            }}
+            onOpenDispatch={openDispatchForOrder}
+            onOpenCancel={openCancelForOrder}
+            onOpenRefund={openRefundForOrder}
+            onDownloadPdf={handleSinglePdfDownload}
+            onDelete={handleDeleteOrder}
+            onAddLogNote={handleAddLogNote}
+          />
+        );
+      })()}
+
       {/* Refund Modal */}
-      {refundOrder && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleConfirmRefund}
-            className="bg-white border border-stonewarm rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4"
-          >
-            <h2 className="font-display text-xl font-semibold text-stone-900">
-              Process Razorpay Refund
-            </h2>
-            <p className="text-xs text-stone-600">
-              Order <strong>{refundOrder.orderNumber || refundOrder.id}</strong> · Original ₹{formatInrPlain(refundOrder.subtotal)}
-            </p>
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Refund Amount (INR) *</label>
-              <input
-                type="number"
-                step="0.01"
-                min="1"
-                required
-                value={refundAmount}
-                onChange={(e) => setRefundAmount(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Reason</label>
-              <input
-                type="text"
-                value={refundReason}
-                onChange={(e) => setRefundReason(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setRefundOrder(null)}
-                className="px-4 py-2 text-xs font-semibold text-stone-700 bg-sand rounded-lg cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer"
-              >
-                Issue Refund
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {refundOrder && (() => {
+        const origTotal = Number(refundOrder.subtotal || 0);
+        const amtNum = Number(refundAmount);
+        const isPartialPreview =
+          Number.isFinite(amtNum) && amtNum > 0 && origTotal > 0 && amtNum + 0.01 < origTotal;
+        return (
+          <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
+            <form
+              onSubmit={handleConfirmRefund}
+              className="bg-white border border-stonewarm rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-xl font-semibold text-stone-900">
+                    Process Razorpay Refund
+                  </h2>
+                  <p className="text-xs text-stone-600 mt-0.5">
+                    Order <strong>{refundOrder.orderNumber || refundOrder.id}</strong> · Original ₹{formatInrPlain(origTotal)}
+                  </p>
+                </div>
+                {Number.isFinite(amtNum) && amtNum > 0 && (
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-full border shrink-0 ${
+                      isPartialPreview
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : 'bg-rose-50 text-rose-800 border-rose-200'
+                    }`}
+                  >
+                    {isPartialPreview ? 'Partial Refund' : 'Full Refund'}
+                  </span>
+                )}
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-stone-700">Refund Amount (INR) *</label>
+                  {origTotal > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setRefundAmount(origTotal.toFixed(2))}
+                      className="text-[11px] font-semibold text-[#431067] hover:underline cursor-pointer"
+                    >
+                      Use full ₹{formatInrPlain(origTotal)}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  max={origTotal > 0 ? origTotal : undefined}
+                  required
+                  value={refundAmount}
+                  onChange={(e) => setRefundAmount(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Reason</label>
+                <input
+                  type="text"
+                  value={refundReason}
+                  onChange={(e) => setRefundReason(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
+                />
+              </div>
+              <p className="text-[11px] text-sky-800 bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
+                <i className="fa-solid fa-bell mr-1.5" aria-hidden="true" />
+                Sends a <strong>{isPartialPreview ? 'Partial Refund' : 'Refund'}</strong> Web Push alert to the customer automatically.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRefundOrder(null)}
+                  className="px-4 py-2 text-xs font-semibold text-stone-700 bg-sand rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-xs font-semibold text-white bg-rose-700 hover:bg-rose-800 rounded-lg cursor-pointer"
+                >
+                  {isPartialPreview ? 'Issue Partial Refund' : 'Issue Full Refund'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 };

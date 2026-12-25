@@ -73,7 +73,6 @@ export const MyAccountPage: React.FC = () => {
   const [profName, setProfName] = useState('');
   const [profEmail, setProfEmail] = useState('');
   const [profWhatsapp, setProfWhatsapp] = useState('');
-  const [profSameUpi, setProfSameUpi] = useState(false);
   const [savedUpiNumber, setSavedUpiNumber] = useState('');
   const [profSaving, setProfSaving] = useState(false);
   const [profErr, setProfErr] = useState('');
@@ -139,10 +138,6 @@ export const MyAccountPage: React.FC = () => {
       setProfEmail(nextCustomer.email || '');
       setProfWhatsapp(nextCustomer.whatsappNumber || '');
       setSavedUpiNumber(nextCustomer.upiNumber || '');
-      setProfSameUpi(
-        Boolean(nextCustomer.whatsappNumber) &&
-          nextCustomer.upiNumber === nextCustomer.whatsappNumber
-      );
 
       const list = Array.isArray(nextCustomer.savedAddresses) ? nextCustomer.savedAddresses : [];
       if (list.length === 0) {
@@ -326,9 +321,7 @@ export const MyAccountPage: React.FC = () => {
           fullName: profName.trim(),
           email: profEmail.trim(),
           whatsappNumber: profWhatsapp.trim(),
-          upiNumber: profSameUpi
-            ? profWhatsapp.trim()
-            : savedUpiNumber || profWhatsapp.trim(),
+          upiNumber: savedUpiNumber || profWhatsapp.trim(),
           useBothForCheckout: true,
         }),
       });
@@ -870,18 +863,6 @@ export const MyAccountPage: React.FC = () => {
                     className="w-full px-3.5 py-2.5 text-sm tabular-nums bg-ivory border border-stonewarm rounded-lg focus:outline-none focus:ring-2 focus:ring-[#431067]/30 focus:border-[#431067]"
                   />
                 </div>
-              </div>
-
-              <div className="rounded-xl border border-stonewarm bg-sand/50 p-3.5">
-                <label className="flex items-start gap-2.5 text-xs text-stone-800 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={profSameUpi}
-                    onChange={(e) => setProfSameUpi(e.target.checked)}
-                    className="mt-0.5 w-4 h-4 rounded border-stonewarm text-[#431067]"
-                  />
-                  <span>UPI number is the same as my WhatsApp number</span>
-                </label>
               </div>
 
               <div className="flex justify-end">
