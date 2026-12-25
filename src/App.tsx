@@ -1,8 +1,86 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
+import React, { useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { StoreLayout } from './components/StoreLayout';
+import { AuthProvider } from './context/AuthContext';
+import { BagWishlistProvider } from './context/BagWishlistContext';
+import { StoreProvider } from './context/StoreContext';
+import { ToastProvider } from './context/ToastContext';
+import { CatalogPage } from './pages/CatalogPage';
+import { CategoryPage } from './pages/CategoryPage';
+import { HomePage } from './pages/HomePage';
+import { ProductDetailPage } from './pages/ProductDetailPage';
+import { ShortsPage } from './pages/ShortsPage';
+
+const ScrollToTop: React.FC = () => {
+  const { pathname, search } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [pathname, search]);
+  return null;
+};
 
 export default function App() {
-  return <div></div>;
+  return (
+    <ErrorBoundary>
+      <ToastProvider>
+        <StoreProvider>
+          <AuthProvider>
+            <BagWishlistProvider>
+              <BrowserRouter>
+                <ScrollToTop />
+                <Routes>
+                  <Route element={<StoreLayout />}>
+                    {/* Home */}
+                    <Route path="/" element={<HomePage />} />
+                    <Route path="/index.html" element={<HomePage />} />
+
+                    {/* Categories */}
+                    <Route path="/category" element={<CategoryPage />} />
+                    <Route path="/category.html" element={<CategoryPage />} />
+
+                    {/* Products Catalog */}
+                    <Route path="/products" element={<CatalogPage mode="products" />} />
+                    <Route path="/products.html" element={<CatalogPage mode="products" />} />
+
+                    {/* Search */}
+                    <Route path="/search" element={<CatalogPage mode="search" />} />
+                    <Route path="/search.html" element={<CatalogPage mode="search" />} />
+
+                    {/* Offer Zone */}
+                    <Route path="/offer-zone" element={<CatalogPage mode="offer-zone" />} />
+                    <Route path="/offer-zone.html" element={<CatalogPage mode="offer-zone" />} />
+
+                    {/* New Arrivals */}
+                    <Route path="/new-arrivals" element={<CatalogPage mode="new-arrivals" />} />
+                    <Route path="/new-arrivals.html" element={<CatalogPage mode="new-arrivals" />} />
+
+                    {/* Best Sellers */}
+                    <Route path="/best-sellers" element={<CatalogPage mode="best-sellers" />} />
+                    <Route path="/best-sellers.html" element={<CatalogPage mode="best-sellers" />} />
+
+                    {/* Banner Collection */}
+                    <Route path="/banner" element={<CatalogPage mode="banner" />} />
+                    <Route path="/banner.html" element={<CatalogPage mode="banner" />} />
+
+                    {/* Styling Shorts */}
+                    <Route path="/short" element={<ShortsPage />} />
+                    <Route path="/short.html" element={<ShortsPage />} />
+
+                    {/* Product Detail */}
+                    <Route path="/product" element={<ProductDetailPage />} />
+                    <Route path="/product.html" element={<ProductDetailPage />} />
+                    <Route path="/product/:idOrSku" element={<ProductDetailPage />} />
+
+                    {/* Fallback */}
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Route>
+                </Routes>
+              </BrowserRouter>
+            </BagWishlistProvider>
+          </AuthProvider>
+        </StoreProvider>
+      </ToastProvider>
+    </ErrorBoundary>
+  );
 }

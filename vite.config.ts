@@ -83,6 +83,7 @@ export default defineConfig(() => {
     build: {
       rollupOptions: {
         input: {
+          storefront: path.resolve(ROOT_DIR, 'storefront.html'),
           main: path.resolve(ROOT_DIR, 'index.html'),
           category: path.resolve(ROOT_DIR, 'category.html'),
           short: path.resolve(ROOT_DIR, 'short.html'),

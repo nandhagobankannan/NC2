@@ -15,4 +15,621 @@
   --color-gold-soft: #E3C17D;
   --color-gold-deep: #8F621E;
   --color-gold-muted: #FAF4E8;
+  --font-serif: "Playfair Display", Georgia, serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
 }
+
+@layer base {
+  body {
+    background-color: #FAF7FC;
+    color: #1B1224;
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-display {
+  font-family: "Playfair Display", Georgia, serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes nc-marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.nc-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: nc-marquee 32s linear infinite;
+}
+
+.nc-marquee-viewport:hover .nc-marquee-track,
+.nc-marquee-viewport:focus-within .nc-marquee-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nc-marquee-track {
+    animation: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Wishlist Heart-Rise, Icon Bounce & Sparkles (from storefront-wishlist.js)
+ * -------------------------------------------------------------------------- */
+@keyframes nc-wl-heart-rise {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.35) rotate(-10deg);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(-50%, var(--nc-wl-y, -36px)) scale(1.32) rotate(8deg);
+  }
+  42% {
+    opacity: 1;
+    transform: translate(-50%, calc(var(--nc-wl-y, -36px) * 0.92)) scale(0.96) rotate(-4deg);
+  }
+  64% {
+    opacity: 1;
+    transform: translate(-50%, calc(var(--nc-wl-y, -36px) * 1.1)) scale(1.18) rotate(2deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, calc(var(--nc-wl-y, -36px) * 1.38)) scale(0.55) rotate(0deg);
+  }
+}
+
+@keyframes nc-wl-icon-bounce {
+  0% {
+    transform: scale(1);
+  }
+  28% {
+    transform: scale(1.36);
+  }
+  52% {
+    transform: scale(0.92);
+  }
+  75% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes nc-wl-sparkle {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.3);
+  }
+  30% {
+    opacity: 1;
+    transform: translate(
+        calc(-50% + var(--nc-wx, 0px)),
+        calc(-50% + var(--nc-wy, -12px))
+      )
+      scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(
+        calc(-50% + var(--nc-wx, 0px) * 1.65),
+        calc(-50% + var(--nc-wy, -20px) * 1.5)
+      )
+      scale(0.2);
+  }
+}
+
+.nc-wl-icon-pop {
+  animation: nc-wl-icon-bounce 440ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* --------------------------------------------------------------------------
+ * Bag Dress Drop-In, Catch Bounce, Sparkles & Delta Float (storefront-wishlist.js)
+ * -------------------------------------------------------------------------- */
+@keyframes nc-dress-drop-in {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, calc(var(--nc-drop-y, -46px) * 0.65)) rotate(-16deg) scale(0.75);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, var(--nc-drop-y, -46px)) rotate(-8deg) scale(1.18);
+  }
+  38% {
+    opacity: 1;
+    transform: translate(-50%, calc(var(--nc-drop-y, -46px) * 0.88)) rotate(10deg) scale(1.12);
+  }
+  78% {
+    opacity: 1;
+    transform: translate(-50%, -4px) rotate(0deg) scale(0.55);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, 6px) rotate(0deg) scale(0.18);
+  }
+}
+
+@keyframes nc-bag-catch-bounce {
+  0% {
+    transform: scale(1, 1) translateY(0);
+  }
+  30% {
+    transform: scale(1.22, 0.84) translateY(3px);
+  }
+  55% {
+    transform: scale(0.92, 1.12) translateY(-2px);
+  }
+  78% {
+    transform: scale(1.06, 0.96) translateY(1px);
+  }
+  100% {
+    transform: scale(1, 1) translateY(0);
+  }
+}
+
+@keyframes nc-bag-sparkle-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.3);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(
+        calc(-50% + var(--nc-sx, 0px)),
+        calc(-50% + var(--nc-sy, -14px))
+      )
+      scale(1.15);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(
+        calc(-50% + var(--nc-sx, 0px) * 1.6),
+        calc(-50% + var(--nc-sy, -22px) * 1.5)
+      )
+      scale(0.2);
+  }
+}
+
+@keyframes nc-bag-delta-float {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.7);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(-50%, -10px) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -28px) scale(0.9);
+  }
+}
+
+.nc-bag-catch-anim {
+  animation: nc-bag-catch-bounce 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* --------------------------------------------------------------------------
+ * Updates Notification Bell Swing, Idle Ring, Wave, Glow & Badge Pop (storefront-pwa.js)
+ * -------------------------------------------------------------------------- */
+@keyframes ncBellSwing {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  8% {
+    transform: rotate(24deg) scale(1.18);
+  }
+  18% {
+    transform: rotate(-22deg) scale(1.18);
+  }
+  28% {
+    transform: rotate(18deg) scale(1.14);
+  }
+  38% {
+    transform: rotate(-15deg) scale(1.1);
+  }
+  50% {
+    transform: rotate(10deg) scale(1.06);
+  }
+  62% {
+    transform: rotate(-7deg) scale(1.03);
+  }
+  74% {
+    transform: rotate(4deg) scale(1.01);
+  }
+  86% {
+    transform: rotate(-2deg) scale(1);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+@keyframes ncBellIdleRing {
+  0%,
+  72%,
+  100% {
+    transform: rotate(0deg);
+  }
+  76% {
+    transform: rotate(16deg);
+  }
+  80% {
+    transform: rotate(-14deg);
+  }
+  84% {
+    transform: rotate(11deg);
+  }
+  88% {
+    transform: rotate(-8deg);
+  }
+  92% {
+    transform: rotate(5deg);
+  }
+  96% {
+    transform: rotate(-2deg);
+  }
+}
+
+@keyframes ncBellWaveOut {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+@keyframes ncBellBtnGlow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.72);
+    border-color: rgba(244, 213, 128, 0.95);
+  }
+  50% {
+    box-shadow: 0 0 14px 3px rgba(212, 175, 55, 0.45);
+    border-color: rgba(244, 213, 128, 0.95);
+  }
+  100% {
+    box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  }
+}
+
+@keyframes ncBellBadgePop {
+  0% {
+    transform: scale(1);
+  }
+  25% {
+    transform: scale(1.38);
+  }
+  55% {
+    transform: scale(0.92);
+  }
+  80% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+#nc-header-notif-btn .fa-bell {
+  display: inline-block;
+  transform-origin: 50% 10%;
+  will-change: transform;
+}
+
+#nc-header-notif-btn.nc-bell-has-unread:not(.nc-bell-ringing) .fa-bell {
+  animation: ncBellIdleRing 4.8s ease-in-out infinite;
+}
+
+#nc-header-notif-btn.nc-bell-ringing {
+  animation: ncBellBtnGlow 1.15s ease-out both;
+}
+
+#nc-header-notif-btn.nc-bell-ringing .fa-bell {
+  animation: ncBellSwing 1.05s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+#nc-header-notif-btn.nc-bell-ringing #nc-header-notif-badge {
+  animation: ncBellBadgePop 0.65s ease-out both;
+}
+
+.nc-bell-wave {
+  position: absolute;
+  inset: -1px;
+  border-radius: 0.5rem;
+  border: 2px solid #F0D27A;
+  pointer-events: none;
+  animation: ncBellWaveOut 0.9s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #nc-header-notif-btn.nc-bell-has-unread .fa-bell,
+  #nc-header-notif-btn.nc-bell-ringing,
+  #nc-header-notif-btn.nc-bell-ringing .fa-bell,
+  #nc-header-notif-btn.nc-bell-ringing #nc-header-notif-badge {
+    animation: none !important;
+  }
+  .nc-bell-wave {
+    display: none !important;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * My Orders & Customer Orders Driving Delivery Truck (storefront-wishlist.js)
+ * -------------------------------------------------------------------------- */
+.nc-order-truck-stage {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  background: transparent;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
+}
+
+.nc-order-truck-mover {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  margin-top: -9px;
+  display: inline-flex;
+  align-items: flex-end;
+  will-change: transform;
+  animation: nc-truck-drive 2.4s linear infinite;
+}
+
+.nc-order-truck-svg {
+  display: block;
+  width: 26px;
+  height: 17px;
+  animation: nc-truck-bounce 0.34s ease-in-out infinite alternate;
+}
+
+.nc-truck-smoke-wrap {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  margin-right: -3px;
+  margin-bottom: 1px;
+  pointer-events: none;
+}
+
+.nc-truck-smoke {
+  position: absolute;
+  right: 1px;
+  bottom: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  opacity: 0;
+  animation: nc-truck-smoke-puff 0.9s ease-out infinite;
+}
+
+.nc-truck-smoke:nth-child(2) {
+  animation-delay: 0.26s;
+  width: 6px;
+  height: 6px;
+}
+
+.nc-truck-smoke:nth-child(3) {
+  animation-delay: 0.52s;
+  width: 4.5px;
+  height: 4.5px;
+}
+
+/* 1) Mobile & Tablet Bottom Navigation Bar (< 1024px) */
+#mobile-bottom-nav a.nc-order-truck-active > span:first-of-type {
+  position: relative !important;
+  overflow: visible !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+
+#mobile-bottom-nav a.nc-order-truck-active > span:first-of-type > i {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+#mobile-bottom-nav .nc-order-truck-stage {
+  left: 50%;
+  transform: translateX(-50%);
+  top: -2px;
+  bottom: -1px;
+  width: 68px;
+  color: #431067;
+}
+
+#mobile-bottom-nav .nc-truck-smoke {
+  background: rgba(112, 92, 128, 0.58);
+}
+
+/* 2) Desktop & Ultra-Wide Header Nav (>= 1280px) */
+header nav a.nc-order-truck-active {
+  position: relative !important;
+  overflow: visible !important;
+}
+
+header nav a.nc-order-truck-active .nc-order-truck-stage {
+  left: -10px;
+  right: -10px;
+  top: -20px;
+  height: 22px;
+  color: #E3C17D;
+}
+
+header nav a.nc-order-truck-active .nc-order-truck-mover {
+  animation-name: nc-truck-drive-wide;
+  animation-duration: 2.8s;
+}
+
+header nav a.nc-order-truck-active .nc-order-truck-svg {
+  width: 28px;
+  height: 18px;
+}
+
+header nav a.nc-order-truck-active .nc-truck-smoke {
+  background: rgba(255, 248, 232, 0.88);
+}
+
+header nav a.nc-order-truck-active .nc-order-truck-stripe {
+  fill: #431067;
+  opacity: 0.72;
+}
+
+header nav a.nc-order-truck-active .nc-order-truck-window {
+  fill: #2F094B;
+  opacity: 0.85;
+}
+
+/* 3) Landscape Tablet Gap (1024px - 1279.98px) — above the Menu button */
+#nc-header-menu-btn .nc-order-truck-stage {
+  display: none;
+}
+
+@media (min-width: 1024px) and (max-width: 1279.98px) {
+  #nc-header-menu-btn.nc-order-truck-active {
+    position: relative !important;
+    overflow: visible !important;
+  }
+  #nc-header-menu-btn.nc-order-truck-active .nc-order-truck-stage {
+    display: block;
+    left: -14px;
+    width: 64px;
+    top: -19px;
+    height: 20px;
+    color: #E3C17D;
+  }
+  #nc-header-menu-btn.nc-order-truck-active .nc-truck-smoke {
+    background: rgba(255, 248, 232, 0.88);
+  }
+  #nc-header-menu-btn.nc-order-truck-active .nc-order-truck-stripe {
+    fill: #431067;
+    opacity: 0.72;
+  }
+  #nc-header-menu-btn.nc-order-truck-active .nc-order-truck-window {
+    fill: #2F094B;
+    opacity: 0.85;
+  }
+}
+
+/* 4) Slide-out Navigation Drawer (My Orders row) */
+#nc-nav-drawer a.nc-order-truck-active {
+  position: relative !important;
+  overflow: hidden !important;
+}
+
+#nc-nav-drawer a.nc-order-truck-active .nc-order-truck-stage {
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 78px;
+  height: 24px;
+  color: #431067;
+}
+
+#nc-nav-drawer a.nc-order-truck-active .nc-truck-smoke {
+  background: rgba(112, 92, 128, 0.58);
+}
+
+#nc-nav-drawer a.nc-order-truck-active .nc-order-truck-mover {
+  animation-name: nc-truck-drive-drawer;
+  animation-duration: 2.6s;
+}
+
+@keyframes nc-truck-drive {
+  0% {
+    transform: translateX(-38px);
+  }
+  100% {
+    transform: translateX(74px);
+  }
+}
+
+@keyframes nc-truck-drive-wide {
+  0% {
+    transform: translateX(-42px);
+  }
+  100% {
+    transform: translateX(126px);
+  }
+}
+
+@keyframes nc-truck-drive-drawer {
+  0% {
+    transform: translateX(-42px);
+  }
+  100% {
+    transform: translateX(88px);
+  }
+}
+
+@keyframes nc-truck-bounce {
+  0% {
+    transform: translateY(0px);
+  }
+  100% {
+    transform: translateY(-0.9px);
+  }
+}
+
+@keyframes nc-truck-smoke-puff {
+  0% {
+    opacity: 0;
+    transform: translate(0px, 0px) scale(0.45);
+  }
+  22% {
+    opacity: 0.85;
+    transform: translate(-2.5px, -1.5px) scale(0.8);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-11px, -7px) scale(1.65);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nc-order-truck-stage {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .nc-order-truck-mover {
+    animation: none !important;
+    left: 50%;
+    transform: translateX(-56%) !important;
+  }
+  .nc-order-truck-svg,
+  .nc-truck-smoke {
+    animation: none !important;
+  }
+  .nc-truck-smoke {
+    opacity: 0.45;
+  }
+}
+

@@ -42,21 +42,28 @@ Completed files & changes:
 
 ## 3. Remaining Phases (Execute Next)
 
-### Phase 2 — React 19 Shell & Core Storefront Pages (NEXT)
-- Install `react-router-dom`.
-- Build shared React foundation preserving the existing purple & gold Tailwind CSS 4 theme (`Playfair Display` + `Inter`):
-  - Context providers: Customer Auth (cookie-only, no `sessionStorage` bearer tokens), Bag & Wishlist sync, Store bootstrap + live SSE notifications (`/api/store/events`), Toast/Error banner boundary.
-  - Shared UI layout: Header, mobile slide-out Navigation Drawer, Search bar, Notice marquee, Footer (address/social links), Product Card, Carousel.
-  - Enforce `X-Requested-With: XMLHttpRequest` on all mutating `fetch` calls (including `/api/store/*`).
-- Convert core storefront pages to React Router routes (keeping legacy `.html` URLs redirecting cleanly):
-  - Home (`/`), Products (`/products`), Category (`/category`), Search (`/search`), Offer Zone (`/offer-zone`), New Arrivals (`/new-arrivals`), Best Sellers (`/best-sellers`), Banner (`/banner`), Shorts (`/short`), Product Detail (`/product` + preserve `ShipmentTracker` & server-side OpenGraph/meta injection).
-- Verify: `tsc --noEmit`, `vite build`, `esbuild` server build, and test browsing/filtering/reviews against WSL PostgreSQL 18.
+### Phase 2 — React 19 Shell & Core Storefront Pages ✅ DONE
+Completed files & changes:
+- **`storefront.html`** — React 19 SPA entry preserving SEO, OpenGraph, JSON-LD, Google Fonts (`Playfair Display` + `Inter`), FontAwesome, and PWA manifest.
+- **`src/index.css`** — Extended Tailwind CSS 4 `@theme` with Neydhal purple & gold palette, typography tokens, `.no-scrollbar`, and `.nc-marquee-track` utilities.
+- **`src/types/store.ts`** — Strongly typed interfaces matching `server.ts` PostgreSQL responses.
+- **`src/lib/api.ts`** — Cookie-only `apiFetch` (`credentials: 'same-origin'`, `X-Requested-With: XMLHttpRequest` on mutations, no `sessionStorage` tokens), URL sanitizers, INR pricing/discount helpers, and legacy-compatible `localStorage` keys (`ananta_couture_bag_v1`, `ananta_couture_wishlist_v1`, `ananta_couture_pending_checkout_v1`).
+- **Context providers (`src/context/`):** `ToastContext.tsx`, `StoreContext.tsx` (live `/api/store/bootstrap` + SSE `/api/store/events`), `AuthContext.tsx` (cookie-only `/api/customer/auth/status`), `BagWishlistContext.tsx` (guest localStorage + signed-in `/api/customer/bag` & `/api/customer/bag/merge`).
+- **Shared components (`src/components/`):** `ErrorBoundary.tsx`, `NoticeMarquee.tsx`, `Header.tsx` (Google avatar with `referrerPolicy="no-referrer"` + monogram fallback), `NavDrawer.tsx`, `Footer.tsx`, `ProductCard.tsx`, `BagDrawer.tsx`, `NotificationsModal.tsx`, `MobileBottomNav.tsx`, `StoreLayout.tsx`.
+- **10 Storefront pages (`src/pages/`):** `HomePage.tsx` (`/`), `CategoryPage.tsx` (`/category`), `CatalogPage.tsx` (`/products`, `/search`, `/offer-zone`, `/new-arrivals`, `/best-sellers`, `/banner`), `ShortsPage.tsx` (`/short`), `ProductDetailPage.tsx` (`/product` & `/product/:idOrSku` with gallery, color variants, size-stock/price, Add to Bag / Buy Now → `/place-order.html`, WhatsApp inquiry, Share, and live Reviews submission).
+- **Routing coexistence:** `src/App.tsx`, `vite.config.ts` (added `storefront.html` build input while keeping legacy `.html` inputs intact), and `server.ts` (`HTML_PAGE_FILE_BY_PATH` + `resolveHtmlPageFile` serving `storefront.html` for all 10 clean routes and legacy `.html` storefront aliases, preserving `maybeInjectProductSocialMeta` on `/product`, `/product/:idOrSku`, and `/product.html`). Legacy Phase 3/4 `.html` pages remain untouched and working side by side.
+- **Verified:** `compile_applet`, `lint_applet` (`tsc --noEmit`), `npm run build:server`, and HTTP checks confirming all 10 React routes + `/product/:idOrSku` serve the React shell (`200`) and Phase 3/4 `.html` pages still serve legacy HTML (`200`).
+- **Local WSL verification to run after pulling:** Start against your PostgreSQL 18.7 database and test Home, Categories, Search, Offer Zone, Shorts, Product Detail (including Reviews), Bag sync, and Checkout handoff to `/place-order.html`.
 
-### Phase 3 — Checkout, Orders, Account & Login Portals
+---
+
+## 3. Remaining Phases (Execute Next)
+
+### Phase 3 — Checkout, Orders, Account & Login Portals (NEXT)
 - Convert remaining customer & auth pages into React routes:
   - Checkout / Place Order (`/place-order` with pincode lookup, GST breakdown, Razorpay checkout)
   - Tax Invoice viewer (`/tax-invoice`)
-  - Wishlist (`/wishlist`), My Orders (`/my-orders` with `ShipmentTracker`), My Account (`/my-account` — **keep `referrerpolicy="no-referrer"` on Google avatars!**)
+  - Wishlist (`/wishlist`), My Orders (`/my-orders` with `ShipmentTracker`), My Account (`/my-account` — **keep `referrerPolicy="no-referrer"` on Google avatars!**)
   - Login portals: Customer (`/customer-login`), Staff (`/staff-login`), Admin (`/admin-login`)
   - Legal pages: Policies (`/policies`), Account Deletion (`/account-deletion`)
 - Phase out `nc_cust_bearer_v1` and `nc_admin_bearer_v1` from `sessionStorage` in favor of first-party `HttpOnly; SameSite=Lax` cookies.
@@ -93,4 +100,4 @@ Completed files & changes:
 
 After importing this GitHub repo into the new AI Studio account, paste this as your first message:
 
-> Read `docs/MIGRATION_PLAN_AND_HANDOFF.md` carefully. Phase 1 (PostgreSQL 18 backend, `db/pgPool.ts`, `db/pgQueryAdapter.ts`, `scripts/migrate.mjs`, `scripts/verify-db.mjs`, security hardening, and deployment configs) is already complete and verified on my local WSL Ubuntu 26.04 PostgreSQL 18.7 database. Do NOT redo Phase 1 or re-introduce Supabase/Vercel. Let's continue from **Phase 2: React 19 shell & core storefront pages**, preserving our existing purple (`#431067`) and gold (`#B8863B` / `#E3C17D`) visual design, `Playfair Display` + `Inter` fonts, and keeping `referrerpolicy="no-referrer"` on Google avatars.
+> Read `docs/MIGRATION_PLAN_AND_HANDOFF.md` carefully. Phase 1 (PostgreSQL 18 backend, `db/pgPool.ts`, `db/pgQueryAdapter.ts`, `scripts/migrate.mjs`, `scripts/verify-db.mjs`, security hardening, and deployment configs) and Phase 2 (React 19 shell + all 10 storefront pages routed via `storefront.html`, keeping Phase 3/4 legacy `.html` pages intact) are already complete. Do NOT redo Phases 1–2 or re-introduce Supabase/Vercel. Let's continue from **Phase 3: Checkout, Orders, Account & Login Portals**, preserving our purple (`#431067`) and gold (`#B8863B` / `#E3C17D`) visual design, `Playfair Display` + `Inter` fonts, cookie-only auth (no `sessionStorage` bearer tokens), `X-Requested-With: XMLHttpRequest` on mutations, and `referrerPolicy="no-referrer"` on Google avatars.

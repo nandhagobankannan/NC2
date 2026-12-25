@@ -13360,12 +13360,19 @@ interface StoreFooterInfo {
 }
 
 const DEFAULT_STORE_FOOTER_INFO: StoreFooterInfo = {
-  address: '',
-  phone: '',
-  supportEmail: '',
+  address: '36/A/4 15TH WARD ST-1, VOC Nagar, Omalur, Salem, Tamil Nadu - 636455',
+  phone: '+91 88073 92520',
+  supportEmail: 'support@neydhalclothing.in',
   gstNumber: '',
   googleMapsUrl: '',
 };
+
+function hasAnyStoreFooterInfo(info: StoreFooterInfo | null | undefined): boolean {
+  if (!info) return false;
+  return Boolean(
+    info.address || info.phone || info.supportEmail || info.gstNumber || info.googleMapsUrl
+  );
+}
 
 const STORE_FOOTER_INFO_FILE = path.resolve(DATA_DIR, 'store-footer-info.json');
 
@@ -13401,7 +13408,8 @@ function readStoreFooterInfoFallbackFile(): StoreFooterInfo {
   try {
     if (!fs.existsSync(STORE_FOOTER_INFO_FILE)) return { ...DEFAULT_STORE_FOOTER_INFO };
     const parsed = JSON.parse(fs.readFileSync(STORE_FOOTER_INFO_FILE, 'utf8'));
-    return sanitizeStoreFooterInfo(parsed);
+    const sanitized = sanitizeStoreFooterInfo(parsed);
+    return hasAnyStoreFooterInfo(sanitized) ? sanitized : { ...DEFAULT_STORE_FOOTER_INFO };
   } catch {
     return { ...DEFAULT_STORE_FOOTER_INFO };
   }
@@ -16353,7 +16361,10 @@ function extractStoreFooterInfoFromSettingsRow(
       ? (stateMap.__storeFooterInfo as Record<string, unknown>)
       : null;
   if (embeddedVal) {
-    return sanitizeStoreFooterInfo(embeddedVal);
+    const sanitized = sanitizeStoreFooterInfo(embeddedVal);
+    if (hasAnyStoreFooterInfo(sanitized)) {
+      return sanitized;
+    }
   }
   return readStoreFooterInfoFallbackFile();
 }
@@ -18792,10 +18803,13 @@ export function createApiApp(): express.Express {
           data.settings && data.settings.sellerTaxProfile
             ? data.settings.sellerTaxProfile
             : { ...DEFAULT_SELLER_TAX_PROFILE },
-        storeFooterInfo:
-          data.settings && data.settings.storeFooterInfo
-            ? sanitizeStoreFooterInfo(data.settings.storeFooterInfo)
-            : readStoreFooterInfoFallbackFile(),
+        storeFooterInfo: (() => {
+          const candidate =
+            data.settings && data.settings.storeFooterInfo
+              ? sanitizeStoreFooterInfo(data.settings.storeFooterInfo)
+              : null;
+          return hasAnyStoreFooterInfo(candidate) ? candidate! : readStoreFooterInfoFallbackFile();
+        })(),
         storePolicies:
           data.settings && data.settings.storePolicies
             ? sanitizeStorePolicies(data.settings.storePolicies)
@@ -36536,28 +36550,48 @@ export function createApiApp(): express.Express {
 }
 
 const HTML_PAGE_FILE_BY_PATH: Record<string, string> = {
-  '/': 'index.html',
-  '/index.html': 'index.html',
-  '/banner.html': 'banner.html',
-  '/category.html': 'category.html',
-  '/short.html': 'short.html',
-  '/offer-zone.html': 'offer-zone.html',
-  '/new-arrivals.html': 'new-arrivals.html',
-  '/best-sellers.html': 'best-sellers.html',
-  '/search.html': 'search.html',
-  '/products.html': 'products.html',
-  '/product.html': 'product.html',
+  // Phase 2 React 19 storefront routes (clean paths + legacy .html aliases)
+  '/': 'storefront.html',
+  '/index.html': 'storefront.html',
+  '/banner': 'storefront.html',
+  '/banner.html': 'storefront.html',
+  '/category': 'storefront.html',
+  '/category.html': 'storefront.html',
+  '/short': 'storefront.html',
+  '/short.html': 'storefront.html',
+  '/offer-zone': 'storefront.html',
+  '/offer-zone.html': 'storefront.html',
+  '/new-arrivals': 'storefront.html',
+  '/new-arrivals.html': 'storefront.html',
+  '/best-sellers': 'storefront.html',
+  '/best-sellers.html': 'storefront.html',
+  '/search': 'storefront.html',
+  '/search.html': 'storefront.html',
+  '/products': 'storefront.html',
+  '/products.html': 'storefront.html',
+  '/product': 'storefront.html',
+  '/product.html': 'storefront.html',
+
+  // Phase 3 & 4 legacy standalone HTML pages (untouched until converted)
   '/place-order.html': 'place-order.html',
   '/tax-invoice.html': 'tax-invoice.html',
   '/wishlist.html': 'wishlist.html',
   '/my-orders.html': 'my-orders.html',
   '/my-account.html': 'my-account.html',
+  '/policies.html': 'policies.html',
+  '/account-deletion.html': 'account-deletion.html',
   '/customer-login.html': 'customer-login.html',
   '/staff-login.html': 'staff-login.html',
   '/staff.html': 'staff.html',
   '/admin-login.html': 'admin-login.html',
   '/admin.html': 'admin.html',
 };
+
+function resolveHtmlPageFile(reqPath: string): string | undefined {
+  if (HTML_PAGE_FILE_BY_PATH[reqPath]) return HTML_PAGE_FILE_BY_PATH[reqPath];
+  if (reqPath.startsWith('/product/')) return 'storefront.html';
+  return undefined;
+}
 
 function resolveOriginFromRequest(req: express.Request): string {
   const forwardedHost = String(req.get('x-forwarded-host') || '')
@@ -36623,8 +36657,13 @@ async function maybeInjectProductSocialMeta(
   req: express.Request,
   origin: string
 ): Promise<string> {
-  if (req.path !== '/product.html') return html;
-  const rawIdOrSku = String(req.query.id || req.query.sku || '').trim().slice(0, 100);
+  const isProductRoute =
+    req.path === '/product.html' || req.path === '/product' || req.path.startsWith('/product/');
+  if (!isProductRoute) return html;
+  const slugId = req.path.startsWith('/product/')
+    ? decodeURIComponent(req.path.slice('/product/'.length).split('/')[0] || '')
+    : '';
+  const rawIdOrSku = String(slugId || req.query.id || req.query.sku || '').trim().slice(0, 100);
   if (!rawIdOrSku || !supabaseAdmin) return html;
   const siteOrigin = origin.replace(/\/+$/, '');
   try {
@@ -36672,7 +36711,7 @@ async function maybeInjectProductSocialMeta(
 
 async function startServer(): Promise<void> {
   const app = createApiApp();
-  const htmlRoutePaths = Object.keys(HTML_PAGE_FILE_BY_PATH);
+  const htmlRoutePaths = [...Object.keys(HTML_PAGE_FILE_BY_PATH), '/product/:idOrSku'];
 
   let viteServer: { close: () => Promise<void> } | null = null;
 
@@ -36684,7 +36723,7 @@ async function startServer(): Promise<void> {
     ];
     const distDir = distDirCandidates.find((d) => fs.existsSync(d)) || path.resolve(process.cwd(), 'dist');
     app.get(htmlRoutePaths, async (req, res, next) => {
-      const fileName = HTML_PAGE_FILE_BY_PATH[req.path];
+      const fileName = resolveHtmlPageFile(req.path);
       if (!fileName) {
         next();
         return;
@@ -36707,7 +36746,7 @@ async function startServer(): Promise<void> {
           .set({
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control':
-              fileName === 'index.html'
+              fileName === 'index.html' || fileName === 'storefront.html'
                 ? 'public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=60'
                 : 'public, max-age=0, must-revalidate',
           })
@@ -36736,7 +36775,7 @@ async function startServer(): Promise<void> {
         next();
         return;
       }
-      const fileName = HTML_PAGE_FILE_BY_PATH[req.path];
+      const fileName = resolveHtmlPageFile(req.path);
       if (!fileName) {
         next();
         return;

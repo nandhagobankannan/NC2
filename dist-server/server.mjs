@@ -12892,6 +12892,10 @@ async function sendCustomerWebPushToTargets(subs, payload, options) {
           sentCount += 1;
         } catch (err) {
           const statusCode = err && typeof err === "object" && "statusCode" in err ? Number(err.statusCode) : 0;
+          const errBody = err && typeof err === "object" && "body" in err ? String(err.body || "") : "";
+          console.warn(
+            `[WebPush][Customer] Delivery failed (status=${statusCode || "unknown"}): ${errBody || (err instanceof Error ? err.message : String(err))}`
+          );
           if (statusCode === 404 || statusCode === 410 || statusCode === 403) {
             expiredEndpoints.push(sub.endpoint);
           }
@@ -28784,28 +28788,46 @@ Sitemap: ${origin}/sitemap.xml
   return app;
 }
 var HTML_PAGE_FILE_BY_PATH = {
-  "/": "index.html",
-  "/index.html": "index.html",
-  "/banner.html": "banner.html",
-  "/category.html": "category.html",
-  "/short.html": "short.html",
-  "/offer-zone.html": "offer-zone.html",
-  "/new-arrivals.html": "new-arrivals.html",
-  "/best-sellers.html": "best-sellers.html",
-  "/search.html": "search.html",
-  "/products.html": "products.html",
-  "/product.html": "product.html",
+  // Phase 2 React 19 storefront routes (clean paths + legacy .html aliases)
+  "/": "storefront.html",
+  "/index.html": "storefront.html",
+  "/banner": "storefront.html",
+  "/banner.html": "storefront.html",
+  "/category": "storefront.html",
+  "/category.html": "storefront.html",
+  "/short": "storefront.html",
+  "/short.html": "storefront.html",
+  "/offer-zone": "storefront.html",
+  "/offer-zone.html": "storefront.html",
+  "/new-arrivals": "storefront.html",
+  "/new-arrivals.html": "storefront.html",
+  "/best-sellers": "storefront.html",
+  "/best-sellers.html": "storefront.html",
+  "/search": "storefront.html",
+  "/search.html": "storefront.html",
+  "/products": "storefront.html",
+  "/products.html": "storefront.html",
+  "/product": "storefront.html",
+  "/product.html": "storefront.html",
+  // Phase 3 & 4 legacy standalone HTML pages (untouched until converted)
   "/place-order.html": "place-order.html",
   "/tax-invoice.html": "tax-invoice.html",
   "/wishlist.html": "wishlist.html",
   "/my-orders.html": "my-orders.html",
   "/my-account.html": "my-account.html",
+  "/policies.html": "policies.html",
+  "/account-deletion.html": "account-deletion.html",
   "/customer-login.html": "customer-login.html",
   "/staff-login.html": "staff-login.html",
   "/staff.html": "staff.html",
   "/admin-login.html": "admin-login.html",
   "/admin.html": "admin.html"
 };
+function resolveHtmlPageFile(reqPath) {
+  if (HTML_PAGE_FILE_BY_PATH[reqPath]) return HTML_PAGE_FILE_BY_PATH[reqPath];
+  if (reqPath.startsWith("/product/")) return "storefront.html";
+  return void 0;
+}
 function resolveOriginFromRequest(req) {
   const forwardedHost = String(req.get("x-forwarded-host") || "").split(",")[0].trim();
   const host = forwardedHost || String(req.get("host") || "").trim();
@@ -28851,8 +28873,10 @@ function escapeHtmlAttrValue(raw) {
   return String(raw || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 async function maybeInjectProductSocialMeta(html, req, origin) {
-  if (req.path !== "/product.html") return html;
-  const rawIdOrSku = String(req.query.id || req.query.sku || "").trim().slice(0, 100);
+  const isProductRoute = req.path === "/product.html" || req.path === "/product" || req.path.startsWith("/product/");
+  if (!isProductRoute) return html;
+  const slugId = req.path.startsWith("/product/") ? decodeURIComponent(req.path.slice("/product/".length).split("/")[0] || "") : "";
+  const rawIdOrSku = String(slugId || req.query.id || req.query.sku || "").trim().slice(0, 100);
   if (!rawIdOrSku || !supabaseAdmin) return html;
   const siteOrigin = origin.replace(/\/+$/, "");
   try {
@@ -28886,7 +28910,7 @@ async function maybeInjectProductSocialMeta(html, req, origin) {
 }
 async function startServer() {
   const app = createApiApp();
-  const htmlRoutePaths = Object.keys(HTML_PAGE_FILE_BY_PATH);
+  const htmlRoutePaths = [...Object.keys(HTML_PAGE_FILE_BY_PATH), "/product/:idOrSku"];
   let viteServer = null;
   if (isProduction) {
     const distDirCandidates = [
@@ -28896,7 +28920,7 @@ async function startServer() {
     ];
     const distDir = distDirCandidates.find((d) => fs.existsSync(d)) || path.resolve(process.cwd(), "dist");
     app.get(htmlRoutePaths, async (req, res, next) => {
-      const fileName = HTML_PAGE_FILE_BY_PATH[req.path];
+      const fileName = resolveHtmlPageFile(req.path);
       if (!fileName) {
         next();
         return;
@@ -28916,7 +28940,7 @@ async function startServer() {
         }
         res.status(200).set({
           "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": fileName === "index.html" ? "public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=60" : "public, max-age=0, must-revalidate"
+          "Cache-Control": fileName === "index.html" || fileName === "storefront.html" ? "public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=60" : "public, max-age=0, must-revalidate"
         }).end(finalHtml);
       } catch {
         next();
@@ -28943,7 +28967,7 @@ async function startServer() {
         next();
         return;
       }
-      const fileName = HTML_PAGE_FILE_BY_PATH[req.path];
+      const fileName = resolveHtmlPageFile(req.path);
       if (!fileName) {
         next();
         return;
