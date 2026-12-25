@@ -161,8 +161,8 @@ export const FilterDrawer: React.FC<FilterDrawerProps> = ({
   const stockOptions: Array<{ key: StockFilter; label: string }> = [
     { key: 'ALL', label: 'All' },
     { key: 'IN_STOCK', label: 'In Stock' },
-    { key: 'OUT_OF_STOCK', label: 'Out of Stock' },
     { key: 'RESTOCKED', label: 'Restocked' },
+    { key: 'OUT_OF_STOCK', label: 'Out of Stock' },
   ];
 
   const specialToggleActive = isOfferZonePage ? draft.discountOnly : draft.offerOnly;

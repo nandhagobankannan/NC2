@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { BRAND_LOGO_URL } from '../lib/api';
 import {
@@ -23,6 +24,11 @@ interface FooterInfoApiResponse {
   socialLinks?: unknown;
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export const Footer: React.FC = () => {
   const { settings, version, dbConfigured, loading } = useStore();
   const [footerInfo, setFooterInfo] = useState<StoreFooterInfo>(() => {
@@ -35,6 +41,33 @@ export const Footer: React.FC = () => {
     const fromCtx = normalizeFooterSocialLinks(settings.socialLinks, settings.whatsappNumber);
     return hasAnyFooterSocialLink(fromCtx) ? fromCtx : local;
   });
+  const [installPromptEvent, setInstallPromptEvent] = useState<BeforeInstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    const onBeforeInstall = (ev: Event) => {
+      ev.preventDefault();
+      setInstallPromptEvent(ev as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstallPromptEvent(null);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (!installPromptEvent) return;
+    try {
+      await installPromptEvent.prompt();
+      await installPromptEvent.userChoice.catch(() => null);
+    } finally {
+      setInstallPromptEvent(null);
+    }
+  };
 
   // Sync updates from StoreContext (bootstrap / SSE updates)
   useEffect(() => {
@@ -308,38 +341,50 @@ export const Footer: React.FC = () => {
               Help
             </h3>
             <div className="grid grid-cols-1 min-[360px]:grid-cols-2 md:flex md:flex-wrap lg:flex-col gap-x-6 gap-y-1.5 md:gap-x-7 lg:gap-y-1.5 text-center md:text-left">
-              <a
-                href="/policies.html?tab=terms"
+              <Link
+                to="/policies?tab=terms"
                 className="py-0.5 hover:text-gold-soft underline-offset-4 hover:underline transition-colors whitespace-nowrap"
               >
                 Terms &amp; Conditions
-              </a>
-              <a
-                href="/policies.html?tab=returns"
+              </Link>
+              <Link
+                to="/policies?tab=returns"
                 className="py-0.5 hover:text-gold-soft underline-offset-4 hover:underline transition-colors whitespace-nowrap"
               >
                 Return &amp; Refund Policy
-              </a>
-              <a
-                href="/policies.html?tab=shipping"
+              </Link>
+              <Link
+                to="/policies?tab=shipping"
                 className="py-0.5 hover:text-gold-soft underline-offset-4 hover:underline transition-colors whitespace-nowrap"
               >
                 Shipping Policy
-              </a>
-              <a
-                href="/policies.html?tab=privacy"
+              </Link>
+              <Link
+                to="/policies?tab=privacy"
                 className="py-0.5 hover:text-gold-soft underline-offset-4 hover:underline transition-colors whitespace-nowrap"
               >
                 Privacy Policy
-              </a>
-              <a
-                href="/account-deletion.html"
+              </Link>
+              <Link
+                to="/account-deletion"
                 className="min-[360px]:col-span-2 md:col-span-1 py-0.5 hover:text-gold-soft underline-offset-4 hover:underline transition-colors whitespace-nowrap"
               >
                 Account &amp; Data Deletion
-              </a>
+              </Link>
             </div>
           </nav>
+          {installPromptEvent && (
+            <button
+              id="nc-footer-pwa-install-btn"
+              type="button"
+              onClick={() => void handleInstallClick()}
+              aria-label="Install Neydhal Clothing App"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#2F094B] bg-gold-soft hover:bg-[#EDD090] rounded-lg shadow-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white cursor-pointer"
+            >
+              <i className="fa-solid fa-mobile-screen-button text-[11px]" aria-hidden="true" />
+              <span>Install App</span>
+            </button>
+          )}
         </div>
       </div>
 

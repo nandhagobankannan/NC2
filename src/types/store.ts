@@ -76,12 +76,15 @@ export interface StoreHomeBanner {
 
 export interface CustomerNotificationItem {
   id: string;
-  type: string;
+  type?: string;
+  category?: string;
   title: string;
   message: string;
   productId?: string;
   productSku?: string;
   imageUrl?: string;
+  productImage?: string | null;
+  targetUrl?: string;
   createdAt?: string;
   expiresAt?: string;
 }
@@ -97,6 +100,18 @@ export interface StoreSettings {
     defaultPrice: number;
     statePrices: Record<string, number>;
   };
+  packagingCharges?: {
+    enabled: boolean;
+    amount: number;
+    mode: 'per_order' | 'per_item';
+  };
+  sellerTaxProfile?: {
+    state?: string;
+    legalName?: string;
+    gstin?: string;
+    [key: string]: unknown;
+  };
+  shippingGstRule?: Record<string, unknown>;
 }
 
 export interface StoreBootstrapResponse {
@@ -176,6 +191,22 @@ export interface WishlistSnapshot {
   addedAt: string;
 }
 
+export interface CustomerSavedAddress {
+  id: string;
+  label?: string;
+  recipientName?: string;
+  phone?: string;
+  doorNumber: string;
+  streetName: string;
+  streetName2?: string;
+  landmark?: string;
+  townVillage: string;
+  cityName: string;
+  deliveryState: string;
+  pincode: string;
+  isDefault?: boolean;
+}
+
 export interface CustomerProfile {
   id: string;
   customerCode: string;
@@ -189,4 +220,5 @@ export interface CustomerProfile {
   avatarUrl: string;
   hasRecoveryPin: boolean;
   bagItems: BagItem[];
+  savedAddresses?: CustomerSavedAddress[];
 }

@@ -31,6 +31,7 @@ interface BagWishlistContextValue {
   wishlistCount: number;
   isWishlisted: (productId: string) => boolean;
   toggleWishlist: (product: StoreProduct, preferredSize?: string) => void;
+  clearWishlist: () => void;
 }
 
 const BagWishlistContext = createContext<BagWishlistContextValue | null>(null);
@@ -221,6 +222,12 @@ export const BagWishlistProvider: React.FC<{ children: React.ReactNode }> = ({ c
     [showToast]
   );
 
+  const clearWishlist = useCallback(() => {
+    wishlistRef.current = [];
+    setWishlist([]);
+    showToast('Cleared your wishlist.', 'info');
+  }, [showToast]);
+
   const bagCount = useMemo(() => bag.reduce((sum, item) => sum + item.quantity, 0), [bag]);
 
   const bagSubtotal = useMemo(
@@ -249,6 +256,7 @@ export const BagWishlistProvider: React.FC<{ children: React.ReactNode }> = ({ c
       wishlistCount: wishlist.length,
       isWishlisted,
       toggleWishlist,
+      clearWishlist,
     }),
     [
       bag,
@@ -262,6 +270,7 @@ export const BagWishlistProvider: React.FC<{ children: React.ReactNode }> = ({ c
       wishlist,
       isWishlisted,
       toggleWishlist,
+      clearWishlist,
     ]
   );
 

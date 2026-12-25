@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useBagWishlist } from '../context/BagWishlistContext';
 import { useStore } from '../context/StoreContext';
@@ -34,16 +34,60 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({ open, onClose }) => {
   const { bagCount, wishlistCount, openBag } = useBagWishlist();
   const { categories, hiddenCategories } = useStore();
   const orderTruckActive = useOrderTruckActive();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!open) return;
+    const p = location.pathname.toLowerCase();
+    const activeKey =
+      p === '/' || p === '/index.html'
+        ? 'home'
+        : p.startsWith('/category')
+          ? 'categories'
+          : p.startsWith('/new-arrivals')
+            ? 'new-arrivals'
+            : p.startsWith('/best-sellers')
+              ? 'best-sellers'
+              : p.startsWith('/offer-zone')
+                ? 'offer-zone'
+                : p.startsWith('/search') || p.startsWith('/products')
+                  ? 'search'
+                  : p.startsWith('/policies') || p.startsWith('/account-deletion')
+                    ? 'policies'
+                    : '';
+    if (activeKey) {
+      setExpanded((prev) => ({ ...prev, [activeKey]: true }));
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open, onClose, location.pathname]);
+
+  const handleHomeAnchorClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (!href.startsWith('/#')) {
+      onClose();
+      return;
+    }
+    const targetId = href.slice(2);
+    e.preventDefault();
+    onClose();
+    const scrollToTarget = () => {
+      const target = document.getElementById(targetId);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    };
+    if (location.pathname === '/' || location.pathname === '/index.html') {
+      window.setTimeout(scrollToTarget, 60);
+    } else {
+      navigate('/');
+      window.setTimeout(scrollToTarget, 220);
+    }
+  };
 
   if (!open) return null;
 
@@ -143,26 +187,26 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({ open, onClose }) => {
 
   const accountItems: DrawerGroup[] = [
     { key: 'bag', label: 'My Bag', icon: 'fa-solid fa-bag-shopping', action: 'bag', badge: bagCount },
-    { key: 'wishlist', label: 'Wishlist', href: '/wishlist.html', icon: 'fa-solid fa-heart', badge: wishlistCount },
-    { key: 'orders', label: 'My Orders', href: '/my-orders.html', icon: 'fa-solid fa-box' },
-    { key: 'place-order', label: 'Place Order', href: '/place-order.html', icon: 'fa-solid fa-receipt' },
+    { key: 'wishlist', label: 'Wishlist', to: '/wishlist', icon: 'fa-solid fa-heart', badge: wishlistCount },
+    { key: 'orders', label: 'My Orders', to: '/my-orders', icon: 'fa-solid fa-box' },
+    { key: 'place-order', label: 'Place Order', to: '/place-order', icon: 'fa-solid fa-receipt' },
     {
       key: 'account',
       label: authenticated ? customer?.fullName || 'My Account' : 'My Account',
-      href: authenticated ? '/my-account.html' : '/customer-login.html',
+      to: authenticated ? '/my-account' : '/customer-login',
       icon: 'fa-solid fa-user',
     },
     {
       key: 'policies',
       label: 'Store Policies',
-      href: '/policies.html',
+      to: '/policies',
       icon: 'fa-solid fa-file-contract',
       children: [
-        { label: 'Terms & Conditions', href: '/policies.html?tab=terms' },
-        { label: 'Return & Refund Policy', href: '/policies.html?tab=returns' },
-        { label: 'Shipping Policy', href: '/policies.html?tab=shipping' },
-        { label: 'Privacy Policy', href: '/policies.html?tab=privacy' },
-        { label: 'Account Deletion', href: '/account-deletion.html' },
+        { label: 'Terms & Conditions', to: '/policies?tab=terms' },
+        { label: 'Return & Refund Policy', to: '/policies?tab=returns' },
+        { label: 'Shipping Policy', to: '/policies?tab=shipping' },
+        { label: 'Privacy Policy', to: '/policies?tab=privacy' },
+        { label: 'Account Deletion', to: '/account-deletion' },
       ],
     },
   ];
@@ -199,11 +243,22 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({ open, onClose }) => {
               )}
             </button>
           ) : item.to ? (
-            <Link to={item.to} onClick={onClose} className={rowClass}>
+            <Link
+              to={item.to}
+              onClick={onClose}
+              data-active-order={item.key === 'orders' && orderTruckActive ? 'true' : undefined}
+              className={`${rowClass} ${item.key === 'orders' && orderTruckActive ? 'nc-order-truck-active' : ''}`}
+            >
               <span className="flex items-center gap-3">
                 <i className={`${item.icon} w-4 text-rosewood`} aria-hidden="true" />
                 <span>{item.label}</span>
               </span>
+              {typeof item.badge === 'number' && item.badge > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-gold-soft text-[#2F094B] text-[11px] font-bold tabular-nums">
+                  {item.badge}
+                </span>
+              )}
+              {item.key === 'orders' && orderTruckActive && <OrderTruckStage />}
             </Link>
           ) : (
             <a
@@ -258,7 +313,7 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({ open, onClose }) => {
                 <a
                   key={`${item.key}-${idx}`}
                   href={child.href || '/'}
-                  onClick={onClose}
+                  onClick={(e) => handleHomeAnchorClick(e, child.href || '/')}
                   className="block py-1.5 text-xs font-medium text-stone-600 hover:text-rosewood transition-colors"
                 >
                   {child.label}

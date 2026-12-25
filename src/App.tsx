@@ -6,11 +6,23 @@ import { AuthProvider } from './context/AuthContext';
 import { BagWishlistProvider } from './context/BagWishlistContext';
 import { StoreProvider } from './context/StoreContext';
 import { ToastProvider } from './context/ToastContext';
+import { AccountDeletionPage } from './pages/AccountDeletionPage';
+import { AdminLoginPage } from './pages/AdminLoginPage';
+import { AdminPortalPage } from './pages/admin/AdminPortalPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { CategoryPage } from './pages/CategoryPage';
+import { CustomerLoginPage } from './pages/CustomerLoginPage';
 import { HomePage } from './pages/HomePage';
+import { MyAccountPage } from './pages/MyAccountPage';
+import { MyOrdersPage } from './pages/MyOrdersPage';
+import { PlaceOrderPage } from './pages/PlaceOrderPage';
+import { PoliciesPage } from './pages/PoliciesPage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { ShortsPage } from './pages/ShortsPage';
+import { StaffLoginPage } from './pages/StaffLoginPage';
+import { StaffRedirectPage } from './pages/StaffRedirectPage';
+import { TaxInvoicePage } from './pages/TaxInvoicePage';
+import { WishlistPage } from './pages/WishlistPage';
 
 const ScrollToTop: React.FC = () => {
   const { pathname, search } = useLocation();
@@ -30,6 +42,17 @@ export default function App() {
               <BrowserRouter>
                 <ScrollToTop />
                 <Routes>
+                  {/* Standalone Portal Entry Routes (no storefront header/footer) */}
+                  <Route path="/admin" element={<AdminPortalPage />} />
+                  <Route path="/admin-login" element={<AdminLoginPage />} />
+                  <Route path="/admin-login.html" element={<AdminLoginPage />} />
+                  <Route path="/staff-login" element={<StaffLoginPage />} />
+                  <Route path="/staff-login.html" element={<StaffLoginPage />} />
+                  <Route path="/staff" element={<StaffRedirectPage />} />
+                  <Route path="/staff.html" element={<StaffRedirectPage />} />
+                  <Route path="/tax-invoice" element={<TaxInvoicePage />} />
+                  <Route path="/tax-invoice.html" element={<TaxInvoicePage />} />
+
                   <Route element={<StoreLayout />}>
                     {/* Home */}
                     <Route path="/" element={<HomePage />} />
@@ -71,6 +94,28 @@ export default function App() {
                     <Route path="/product" element={<ProductDetailPage />} />
                     <Route path="/product.html" element={<ProductDetailPage />} />
                     <Route path="/product/:idOrSku" element={<ProductDetailPage />} />
+
+                    {/* Wishlist */}
+                    <Route path="/wishlist" element={<WishlistPage />} />
+                    <Route path="/wishlist.html" element={<WishlistPage />} />
+
+                    {/* Policies */}
+                    <Route path="/policies" element={<PoliciesPage />} />
+                    <Route path="/policies.html" element={<PoliciesPage />} />
+
+                    {/* Account & Data Deletion */}
+                    <Route path="/account-deletion" element={<AccountDeletionPage />} />
+                    <Route path="/account-deletion.html" element={<AccountDeletionPage />} />
+
+                    {/* Customer Auth & Account */}
+                    <Route path="/customer-login" element={<CustomerLoginPage />} />
+                    <Route path="/customer-login.html" element={<CustomerLoginPage />} />
+                    <Route path="/my-account" element={<MyAccountPage />} />
+                    <Route path="/my-account.html" element={<MyAccountPage />} />
+                    <Route path="/my-orders" element={<MyOrdersPage />} />
+                    <Route path="/my-orders.html" element={<MyOrdersPage />} />
+                    <Route path="/place-order" element={<PlaceOrderPage />} />
+                    <Route path="/place-order.html" element={<PlaceOrderPage />} />
 
                     {/* Fallback */}
                     <Route path="*" element={<Navigate to="/" replace />} />

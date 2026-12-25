@@ -49,38 +49,52 @@ export const MobileBottomNav: React.FC = () => {
           )}
         </NavLink>
 
-        <a
-          id="bottom-nav-wishlist-link"
-          href="/wishlist.html"
-          className="group min-h-[44px] min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 text-[10px] font-medium text-stone-600 hover:text-rosewood rounded-lg transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rosewood"
-        >
-          <span className="relative inline-flex items-center justify-center w-9 h-6 sm:w-10 sm:h-7 rounded-full bg-transparent text-stone-600 group-hover:bg-sand group-hover:text-rosewood transition-colors">
-            <i className="fa-solid fa-heart text-sm" aria-hidden="true" />
-            {wishlistCount > 0 && (
-              <span
-                id="bottom-wishlist-count"
-                className="absolute -top-1 -right-1 min-w-[15px] h-3.5 px-1 rounded-full bg-rosewood text-white ring-1 ring-gold-soft/80 text-[8px] font-bold leading-[14px] text-center tabular-nums shadow-sm"
-              >
-                {wishlistCount}
+        <NavLink id="bottom-nav-wishlist-link" to="/wishlist" className={linkClass}>
+          {({ isActive }) => (
+            <>
+              <span className={`relative ${pillClass(isActive)}`}>
+                <i className="fa-solid fa-heart text-sm" aria-hidden="true" />
+                {wishlistCount > 0 && (
+                  <span
+                    id="bottom-wishlist-count"
+                    className="absolute -top-1 -right-1 min-w-[15px] h-3.5 px-1 rounded-full bg-rosewood-dark text-white ring-1 ring-gold-soft/80 text-[8px] font-bold leading-[14px] text-center tabular-nums shadow-sm"
+                  >
+                    {wishlistCount}
+                  </span>
+                )}
               </span>
-            )}
-          </span>
-          <span className="whitespace-nowrap leading-tight">Wishlist</span>
-        </a>
+              <span className="whitespace-nowrap leading-tight">Wishlist</span>
+            </>
+          )}
+        </NavLink>
 
-        <a
-          href="/my-orders.html"
+        <NavLink
+          to="/my-orders"
           data-active-order={orderTruckActive ? 'true' : undefined}
-          className={`group min-h-[44px] min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 text-[10px] font-medium text-stone-600 hover:text-rosewood rounded-lg transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rosewood ${
-            orderTruckActive ? 'nc-order-truck-active' : ''
-          }`}
+          className={({ isActive }) =>
+            `group min-h-[44px] min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 px-0.5 text-[10px] rounded-lg transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rosewood ${
+              isActive
+                ? 'font-semibold text-rosewood'
+                : 'font-medium text-stone-600 hover:text-rosewood'
+            } ${orderTruckActive ? 'nc-order-truck-active' : ''}`
+          }
         >
-          <span className="inline-flex items-center justify-center w-9 h-6 sm:w-10 sm:h-7 rounded-full bg-transparent text-stone-600 group-hover:bg-sand group-hover:text-rosewood transition-colors">
-            <i className="fa-solid fa-box-open text-sm" aria-hidden="true" />
-            {orderTruckActive && <OrderTruckStage />}
-          </span>
-          <span className="whitespace-nowrap leading-tight">My Orders</span>
-        </a>
+          {({ isActive }) => (
+            <>
+              <span
+                className={`inline-flex items-center justify-center w-9 h-6 sm:w-10 sm:h-7 rounded-full transition-colors ${
+                  isActive
+                    ? 'bg-sand text-rosewood'
+                    : 'bg-transparent text-stone-600 group-hover:bg-sand group-hover:text-rosewood'
+                }`}
+              >
+                <i className="fa-solid fa-box-open text-sm" aria-hidden="true" />
+                {orderTruckActive && <OrderTruckStage />}
+              </span>
+              <span className="whitespace-nowrap leading-tight">My Orders</span>
+            </>
+          )}
+        </NavLink>
 
         <button
           id="bottom-nav-bag-btn"

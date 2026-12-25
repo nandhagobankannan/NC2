@@ -40,6 +40,7 @@ export const BagDrawer: React.FC = () => {
 
   const handleCheckout = () => {
     savePendingCheckoutReturnUrl(`${window.location.pathname}${window.location.search}`);
+    closeBag();
   };
 
   return (
@@ -88,11 +89,11 @@ export const BagDrawer: React.FC = () => {
                 Add sarees and blouses across sizes to place one combined order.
               </p>
               <Link
-                to="/products"
+                to="/"
                 onClick={closeBag}
                 className="mt-5 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#431067] hover:bg-[#2F094B] rounded-lg transition-colors"
               >
-                Explore Catalog
+                Back to Home
               </Link>
             </div>
           ) : (
@@ -194,14 +195,14 @@ export const BagDrawer: React.FC = () => {
             <p className="text-[11px] text-stone-500">
               Shipping, packaging, and GST breakdown are calculated on the checkout page.
             </p>
-            <a
-              href="/place-order.html"
+            <Link
+              to="/place-order"
               onClick={handleCheckout}
               className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#431067] hover:bg-[#2F094B] text-white text-sm font-semibold shadow-sm transition-colors"
             >
               <span>Proceed to Checkout</span>
               <i className="fa-solid fa-arrow-right text-xs text-gold-soft" aria-hidden="true" />
-            </a>
+            </Link>
           </div>
         )}
       </div>

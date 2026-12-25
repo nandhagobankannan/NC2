@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { apiFetch } from '../lib/api';
+import { getCustomerAuthHeaders } from '../lib/customerAuth';
 import type { CustomerProfile } from '../types/store';
 
 interface AuthStatusResponse {
@@ -22,8 +22,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const refreshAuth = useCallback(async () => {
     try {
-      const data = await apiFetch<AuthStatusResponse>('/api/customer/auth/status');
-      setCustomer(data.authenticated && data.customer ? data.customer : null);
+      const res = await fetch('/api/customer/auth/status', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: getCustomerAuthHeaders(),
+      });
+      const data = (await res.json().catch(() => ({}))) as AuthStatusResponse;
+      setCustomer(res.ok && data.authenticated && data.customer ? data.customer : null);
     } catch {
       setCustomer(null);
     } finally {
@@ -33,6 +38,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     void refreshAuth();
+    const onAuthUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ authenticated?: boolean; customer?: CustomerProfile | null }>)?.detail;
+      if (detail && typeof detail.authenticated === 'boolean') {
+        setCustomer(detail.authenticated && detail.customer ? detail.customer : null);
+        setLoading(false);
+      } else {
+        void refreshAuth();
+      }
+    };
+    window.addEventListener('nc:customer-auth-updated', onAuthUpdated);
+    return () => window.removeEventListener('nc:customer-auth-updated', onAuthUpdated);
   }, [refreshAuth]);
 
   const value = useMemo<AuthContextValue>(

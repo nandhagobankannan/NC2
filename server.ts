@@ -20960,6 +20960,33 @@ export function createApiApp(): express.Express {
     }
   });
 
+  function isPgReachabilityFailure(diag: SupabaseDiagnostic): boolean {
+    const lower = diag.rawMessage.toLowerCase();
+    return (
+      diag.code === 'ECONNREFUSED' ||
+      diag.code === 'ENOTFOUND' ||
+      diag.code === 'ETIMEDOUT' ||
+      diag.code === '57P03' ||
+      lower.includes('econnrefused') ||
+      lower.includes('connection terminated') ||
+      lower.includes('timeout')
+    );
+  }
+
+  async function getStoreSnapshotForReadFallback(): Promise<StoreBootstrapCacheEntry | null> {
+    if (storeBootstrapCache?.data?.products) return storeBootstrapCache;
+    if (lastGoodStoreBootstrapCache?.data?.products) return lastGoodStoreBootstrapCache;
+    if (isR2Configured()) {
+      try {
+        const fromR2 = await tryLoadStoreBootstrapFromR2();
+        if (fromR2?.data?.products) return fromR2;
+      } catch {
+        // ignore R2 fallback error and let caller report DB failure
+      }
+    }
+    return null;
+  }
+
   app.get('/api/store/products', async (req, res) => {
     if (!supabaseAdmin) {
       res.json({ supabaseConfigured: false, version: storeVersion, products: [], pagination: { page: 1, limit: 18, total: 0, hasMore: false } });
@@ -21098,8 +21125,51 @@ export function createApiApp(): express.Express {
       );
     } catch (err) {
       const diag = getSupabaseDiagnostic(err);
+      if (isPgReachabilityFailure(diag)) {
+        const snapshot = await getStoreSnapshotForReadFallback();
+        if (snapshot) {
+          const { page, limit, from, to } = parsePaginationParams(
+            req.query as Record<string, unknown>,
+            18,
+            MAX_PAGE_LIMIT
+          );
+          const rawCat = String(req.query.category || '').trim().toLowerCase();
+          const category = rawCat === 'saree' || rawCat === 'blouse' ? rawCat : '';
+          const subcategory = String(req.query.subcategory || '').trim().toLowerCase();
+          const search = String(req.query.search || '').trim().replace(/[,%()]/g, ' ').toLowerCase();
+          const onlyOfferZone = req.query.offer_zone === '1' || req.query.offer === '1';
+
+          const filtered = snapshot.data.products.filter((p) => {
+            if (category && String(p.category || '').toLowerCase() !== category) return false;
+            if (subcategory && String(p.subcategory || '').toLowerCase() !== subcategory) return false;
+            if (onlyOfferZone && !p.offer_zone) return false;
+            if (search) {
+              const hay = `${p.title || ''} ${p.sku || ''} ${p.fabric || ''} ${p.subcategory || ''}`.toLowerCase();
+              if (!hay.includes(search)) return false;
+            }
+            return true;
+          });
+          const sliced = filtered.slice(from, to + 1);
+          const payloadJson = JSON.stringify({
+            supabaseConfigured: true,
+            version: snapshot.version,
+            products: sliced,
+            pagination: {
+              page,
+              limit,
+              total: filtered.length,
+              hasMore: from + sliced.length < filtered.length,
+            },
+          });
+          const etag = `W/"store-prods-snap-${snapshot.version}-${computeShortPayloadHash(payloadJson)}"`;
+          sendCachedJsonWithEtag(req, res, etag, payloadJson, PUBLIC_CDN_CACHE_CONTROL);
+          return;
+        }
+      }
       console.warn(`[Storefront Products] Query error: ${diag.friendlyMessage}`);
-      res.status(500).json({ error: 'Could not load products.' });
+      res
+        .status(isPgReachabilityFailure(diag) ? 503 : 500)
+        .json({ error: 'Could not load products.' });
     }
   });
 
@@ -21220,8 +21290,31 @@ export function createApiApp(): express.Express {
       );
     } catch (err) {
       const diag = getSupabaseDiagnostic(err);
+      if (isPgReachabilityFailure(diag)) {
+        const snapshot = await getStoreSnapshotForReadFallback();
+        if (snapshot) {
+          const idOrSku = String(req.params.idOrSku || '').trim().slice(0, 100);
+          const match = snapshot.data.products.find(
+            (p) => p.id === idOrSku || String(p.sku || '').toLowerCase() === idOrSku.toLowerCase()
+          );
+          if (!match) {
+            res.status(404).json({ error: 'Product not found.' });
+            return;
+          }
+          const payloadJson = JSON.stringify({
+            supabaseConfigured: true,
+            version: snapshot.version,
+            product: match,
+          });
+          const etag = `W/"store-prod-snap-${snapshot.version}-${match.id}-${computeShortPayloadHash(payloadJson)}"`;
+          sendCachedJsonWithEtag(req, res, etag, payloadJson, PUBLIC_CDN_CACHE_CONTROL);
+          return;
+        }
+      }
       console.warn(`[Storefront Product Detail] Query error: ${diag.friendlyMessage}`);
-      res.status(500).json({ error: 'Could not load product.' });
+      res
+        .status(isPgReachabilityFailure(diag) ? 503 : 500)
+        .json({ error: 'Could not load product.' });
     }
   });
 
@@ -35926,12 +36019,19 @@ export function createApiApp(): express.Express {
           'Allow: /api/store/policies',
           'Allow: /api/store/products',
           'Allow: /api/store/youtube-thumb/',
+          'Disallow: /admin',
           'Disallow: /admin.html',
+          'Disallow: /admin-login',
           'Disallow: /admin-login.html',
+          'Disallow: /staff',
           'Disallow: /staff.html',
+          'Disallow: /staff-login',
           'Disallow: /staff-login.html',
+          'Disallow: /my-account',
           'Disallow: /my-account.html',
+          'Disallow: /customer-login',
           'Disallow: /customer-login.html',
+          'Disallow: /tax-invoice',
           'Disallow: /tax-invoice.html',
           'Disallow: /api/store/events',
           'Disallow: /api/',
@@ -36140,8 +36240,8 @@ export function createApiApp(): express.Express {
   });
 
   app.get('/account-deletion', (_req, res) => {
-    const distCandidate = path.resolve(process.cwd(), 'dist', 'account-deletion.html');
-    const rootCandidate = path.resolve(process.cwd(), 'account-deletion.html');
+    const distCandidate = path.resolve(process.cwd(), 'dist', 'storefront.html');
+    const rootCandidate = path.resolve(process.cwd(), 'storefront.html');
     if (fs.existsSync(distCandidate)) {
       res.sendFile(distCandidate);
       return;
@@ -36571,19 +36671,31 @@ const HTML_PAGE_FILE_BY_PATH: Record<string, string> = {
   '/products.html': 'storefront.html',
   '/product': 'storefront.html',
   '/product.html': 'storefront.html',
+  '/wishlist': 'storefront.html',
+  '/wishlist.html': 'storefront.html',
+  '/policies': 'storefront.html',
+  '/policies.html': 'storefront.html',
+  '/account-deletion': 'storefront.html',
+  '/account-deletion.html': 'storefront.html',
+  '/staff-login': 'storefront.html',
+  '/staff-login.html': 'storefront.html',
+  '/staff': 'storefront.html',
+  '/staff.html': 'storefront.html',
+  '/admin-login': 'storefront.html',
+  '/admin-login.html': 'storefront.html',
+  '/my-account': 'storefront.html',
+  '/my-account.html': 'storefront.html',
+  '/customer-login': 'storefront.html',
+  '/customer-login.html': 'storefront.html',
+  '/tax-invoice': 'storefront.html',
+  '/tax-invoice.html': 'storefront.html',
+  '/my-orders': 'storefront.html',
+  '/my-orders.html': 'storefront.html',
+  '/place-order': 'storefront.html',
+  '/place-order.html': 'storefront.html',
+  '/admin': 'storefront.html',
 
-  // Phase 3 & 4 legacy standalone HTML pages (untouched until converted)
-  '/place-order.html': 'place-order.html',
-  '/tax-invoice.html': 'tax-invoice.html',
-  '/wishlist.html': 'wishlist.html',
-  '/my-orders.html': 'my-orders.html',
-  '/my-account.html': 'my-account.html',
-  '/policies.html': 'policies.html',
-  '/account-deletion.html': 'account-deletion.html',
-  '/customer-login.html': 'customer-login.html',
-  '/staff-login.html': 'staff-login.html',
-  '/staff.html': 'staff.html',
-  '/admin-login.html': 'admin-login.html',
+  // Remaining legacy standalone HTML page (untouched until converted)
   '/admin.html': 'admin.html',
 };
 

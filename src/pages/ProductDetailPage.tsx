@@ -429,7 +429,7 @@ export const ProductDetailPage: React.FC = () => {
                 </div>
                 <p className="text-xs text-stone-600 font-medium">Inclusive of all taxes</p>
                 <p className="pt-1.5 font-mono text-xl sm:text-2xl lg:text-[26px] font-extrabold uppercase tracking-wider text-[#431067] leading-tight">
-                  {product.sku}
+                  {product.sku ? `SKU:${product.sku}` : ''}
                 </p>
               </div>
 

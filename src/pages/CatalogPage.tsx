@@ -7,7 +7,13 @@ import {
 } from '../components/FilterDrawer';
 import { ProductCard } from '../components/ProductCard';
 import { useStore } from '../context/StoreContext';
-import { apiFetch, getSizeStock, getUnitPricing, safeImageUrl } from '../lib/api';
+import {
+  apiFetch,
+  getSizeStock,
+  getUnitPricing,
+  isWithinRestockWindow,
+  safeImageUrl,
+} from '../lib/api';
 import type { ProductCategory, StoreProduct, StoreProductsResponse } from '../types/store';
 
 export type CatalogMode =
@@ -17,8 +23,6 @@ export type CatalogMode =
   | 'new-arrivals'
   | 'best-sellers'
   | 'banner';
-
-const TWO_DAYS_MS = 2 * 24 * 60 * 60 * 1000;
 
 const MODE_META: Record<
   CatalogMode,
@@ -96,11 +100,7 @@ const MODE_META: Record<
 };
 
 function isWithinTwoDayRestockWindow(rawDate: string | null | undefined): boolean {
-  if (!rawDate) return false;
-  const ts = Date.parse(rawDate);
-  if (!Number.isFinite(ts) || ts <= 0) return false;
-  const age = Date.now() - ts;
-  return age >= -60000 && age <= TWO_DAYS_MS;
+  return isWithinRestockWindow(rawDate);
 }
 
 export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
@@ -304,7 +304,8 @@ export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
         if (f.size !== 'ALL' && f.type !== 'saree') {
           if (p.category !== 'blouse') return false;
           if (!(p.sizes || []).includes(f.size)) return false;
-          const sizeOut = totalOut || getSizeStock(p, f.size) <= 0;
+          const sizeQty = totalOut ? 0 : getSizeStock(p, f.size);
+          const sizeOut = sizeQty <= 0;
           if (f.stock === 'IN_STOCK' && sizeOut) return false;
           if (f.stock === 'OUT_OF_STOCK' && !sizeOut) return false;
           if (f.stock === 'RESTOCKED' && (sizeOut || !isProductRestocked(p))) return false;
@@ -337,6 +338,34 @@ export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
     (draft: CatalogFiltersState) => filterWith(baseProducts, draft, searchInput).length,
     [baseProducts, searchInput, filterWith]
   );
+
+  const stockCounts = useMemo(() => {
+    const basePool = filterWith(baseProducts, { ...appliedFilters, stock: 'ALL' }, searchInput);
+    const counts = {
+      ALL: basePool.length,
+      IN_STOCK: 0,
+      RESTOCKED: 0,
+      OUT_OF_STOCK: 0,
+    };
+    const sizeFilterActive = appliedFilters.size !== 'ALL' && appliedFilters.type !== 'saree';
+    basePool.forEach((p) => {
+      const totalOut = Boolean(p.out_of_stock) || p.stock_quantity <= 0;
+      const qty = sizeFilterActive
+        ? totalOut
+          ? 0
+          : getSizeStock(p, appliedFilters.size)
+        : totalOut
+          ? 0
+          : p.stock_quantity;
+      if (qty <= 0) {
+        counts.OUT_OF_STOCK += 1;
+      } else {
+        counts.IN_STOCK += 1;
+        if (isProductRestocked(p)) counts.RESTOCKED += 1;
+      }
+    });
+    return counts;
+  }, [baseProducts, appliedFilters, searchInput, filterWith, isProductRestocked]);
 
   const writeFiltersToUrl = (next: CatalogFiltersState, nextQuery?: string) => {
     const params = new URLSearchParams();
@@ -689,6 +718,74 @@ export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
             </form>
           </div>
 
+          {/* Quick Stock Status Filter Tags */}
+          <div
+            className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar pt-2 border-t border-stonewarm/60"
+            role="group"
+            aria-label="Filter by stock status"
+          >
+            {(
+              [
+                {
+                  key: 'IN_STOCK',
+                  label: 'In Stock',
+                  dot: 'bg-emerald-500',
+                  activeCls: 'bg-emerald-700 text-white border-emerald-700 shadow-xs',
+                  idleCls:
+                    'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100/80',
+                  countCls: 'bg-emerald-100 text-emerald-900',
+                },
+                {
+                  key: 'RESTOCKED',
+                  label: 'Restocked',
+                  dot: 'bg-sky-500',
+                  activeCls: 'bg-sky-700 text-white border-sky-700 shadow-xs',
+                  idleCls: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100/80',
+                  countCls: 'bg-sky-100 text-sky-900',
+                },
+                {
+                  key: 'OUT_OF_STOCK',
+                  label: 'Out of Stock',
+                  dot: 'bg-rose-500',
+                  activeCls: 'bg-rose-700 text-white border-rose-700 shadow-xs',
+                  idleCls: 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100/80',
+                  countCls: 'bg-rose-100 text-rose-900',
+                },
+              ] as const
+            ).map((tag) => {
+              const active = appliedFilters.stock === tag.key;
+              return (
+                <button
+                  key={tag.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() =>
+                    writeFiltersToUrl({
+                      ...appliedFilters,
+                      stock: active ? 'ALL' : tag.key,
+                    })
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg border text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#431067] ${
+                    active ? tag.activeCls : tag.idleCls
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${active ? 'bg-white' : tag.dot}`}
+                    aria-hidden="true"
+                  />
+                  <span>{tag.label}</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold leading-none tabular-nums ${
+                      active ? 'bg-white/20 text-white' : tag.countCls
+                    }`}
+                  >
+                    {stockCounts[tag.key]}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           {/* Applied Filter Summary Chips */}
           {activeFilterChips.length > 0 && (
             <div
@@ -767,7 +864,11 @@ export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
           <>
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 md:gap-4 xl:gap-5">
               {filteredProducts.map((product) => (
-                <ProductCard key={product.id} product={product} />
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  isRestocked={isProductRestocked(product)}
+                />
               ))}
             </div>
 

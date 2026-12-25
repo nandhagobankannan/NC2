@@ -201,12 +201,19 @@ export function getFirstAvailableSize(product: StoreProduct): string {
   return inStock || sizes[0];
 }
 
+export const RESTOCK_WINDOW_MS = 2 * 24 * 60 * 60 * 1000;
+
+export function isWithinRestockWindow(rawDate?: string | number | null): boolean {
+  if (!rawDate) return false;
+  const ts = typeof rawDate === 'number' ? rawDate : Date.parse(rawDate);
+  if (!Number.isFinite(ts) || ts <= 0) return false;
+  const age = Date.now() - ts;
+  return age >= -60000 && age <= RESTOCK_WINDOW_MS;
+}
+
 export function isProductRestockedRecently(product: StoreProduct): boolean {
-  const ts = product.restocked_at || product.restockedAt;
-  if (!ts) return false;
-  const parsed = new Date(ts).getTime();
-  if (!Number.isFinite(parsed)) return false;
-  return Date.now() - parsed < 1000 * 60 * 60 * 24 * 14;
+  if (product.out_of_stock || product.stock_quantity <= 0) return false;
+  return isWithinRestockWindow(product.restocked_at || product.restockedAt);
 }
 
 export function productHref(product: Pick<StoreProduct, 'id' | 'sku'>): string {
