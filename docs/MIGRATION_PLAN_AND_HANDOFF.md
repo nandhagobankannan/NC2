@@ -59,26 +59,22 @@ Completed files & changes:
 
 ## 3. Remaining Phases (Execute Next)
 
-### Phase 3 — Checkout, Orders, Account & Login Portals (NEXT)
-- Convert remaining customer & auth pages into React routes:
-  - Checkout / Place Order (`/place-order` with pincode lookup, GST breakdown, Razorpay checkout)
-  - Tax Invoice viewer (`/tax-invoice`)
-  - Wishlist (`/wishlist`), My Orders (`/my-orders` with `ShipmentTracker`), My Account (`/my-account` — **keep `referrerPolicy="no-referrer"` on Google avatars!**)
-  - Login portals: Customer (`/customer-login`), Staff (`/staff-login`), Admin (`/admin-login`)
-  - Legal pages: Policies (`/policies`), Account Deletion (`/account-deletion`)
-- Phase out `nc_cust_bearer_v1` and `nc_admin_bearer_v1` from `sessionStorage` in favor of first-party `HttpOnly; SameSite=Lax` cookies.
-- Verify full checkout/account lifecycle against WSL PostgreSQL 18.
+### Phase 3 — Checkout, Orders, Account & Login Portals ✅ DONE
+All 10 customer, checkout, order, invoice, login, and policy pages converted to native React 19 routes in `src/App.tsx`:
+- Checkout / Place Order (`/place-order` → `PlaceOrderPage.tsx`)
+- Tax Invoice viewer (`/tax-invoice` → `TaxInvoicePage.tsx`)
+- Wishlist (`/wishlist` → `WishlistPage.tsx`), My Orders (`/my-orders` → `MyOrdersPage.tsx`), My Account (`/my-account` → `MyAccountPage.tsx`)
+- Login portals: Customer (`/customer-login` → `CustomerLoginPage.tsx`), Staff (`/staff-login` → `StaffLoginPage.tsx`, `/staff` → `StaffRedirectPage.tsx`), Admin (`/admin-login` → `AdminLoginPage.tsx`)
+- Legal pages: Policies (`/policies` → `PoliciesPage.tsx`), Account Deletion (`/account-deletion` → `AccountDeletionPage.tsx`)
 
-### Phase 4 — Modular Admin & Staff Console + Final Cleanup
-- Break `admin.html` (~2 MB) and `staff.html` into modular React tabs:
-  - Inventory (Products, Categories, Images, Offer Zone, Stock)
-  - Orders & Dispatch (AWB, ST Courier, Refunds, WhatsApp status)
-  - GST Invoices & Archives (Manual B2C/B2B/Credit Notes, PDF/CSV downloads)
-  - Notices, Banners, Shorts, Reviews, Couriers, Customer/Staff/Admin Accounts, Permissions, Notifications, System Settings (remove `#supabase-settings` card).
-- Remove dormant `@supabase/supabase-js` dependency and CDN `<script>` tags from legacy HTML files.
-- Remove legacy Vercel files (`api/index.ts`, `vercel.json`) and unused `isVercel` / `VERCEL_*` code once AWS Ubuntu cutover is complete.
-- Tighten `Content-Security-Policy` (once inline scripts are gone) and run full security & dependency audit.
-- Rename `supabaseConfigured` response flag → `dbConfigured` across server & React client in lockstep.
+### Phase 4 — Modular Admin & Staff Console + HTML Cleanup ✅ DONE (Infra Cutover Pending)
+- All **8 native React Admin Console tabs** live at `/admin` (`AdminPortalPage.tsx` + `src/pages/admin/*`): Staff Buckets (`AdminStaffBucketsTab`), Inventory (`AdminInventoryTab`), Offer Zone (`AdminOffersTab`), Order Analytics / Customers / GST / Invoice Vault (`AdminAnalyticsTab`), GST Invoice (`AdminManualInvoicesTab`), Settings (`AdminSettingsTab`), Notifications (`AdminNotificationsTab`), and Ledger (`AdminLedgerTab`).
+- **All 22 legacy standalone `.html` files removed** from the repository root (`account-deletion.html`, `admin-login.html`, `admin.html`, `banner.html`, `best-sellers.html`, `category.html`, `customer-login.html`, `index.html`, `my-account.html`, `my-orders.html`, `new-arrivals.html`, `offer-zone.html`, `place-order.html`, `policies.html`, `product.html`, `products.html`, `search.html`, `short.html`, `staff-login.html`, `staff.html`, `tax-invoice.html`, `wishlist.html`). Only `storefront.html` remains as the single React 19 SPA entry point in `vite.config.ts` and `server.ts`. Legacy `.html` URL aliases remain routed to `storefront.html` / React Router for bookmark compatibility.
+- Updated OAuth redirects, Web Push URLs, service worker (`public/admin-alert-sw.js`), and PWA manifests (`public/admin-manifest.webmanifest`, `public/manifest.webmanifest`) to use clean routes (`/admin`, `/`).
+- **Still pending after AWS Ubuntu cutover:**
+  - Remove dormant `@supabase/supabase-js` dependency and legacy Vercel files (`api/index.ts`, `vercel.json`) + unused `isVercel` / `VERCEL_*` code.
+  - Phase out remaining `sessionStorage` bearer tokens in favor of strict `HttpOnly; SameSite=Lax` cookies.
+  - Tighten `Content-Security-Policy` and rename `supabaseConfigured` response flag → `dbConfigured` across server & client in lockstep.
 
 ### Deferred Infrastructure Cutover (On Your AWS Ubuntu 26.04 Server)
 - Provision EC2 (Ubuntu 26.04), install PostgreSQL 18, Node.js 22 LTS, PM2, Nginx, Certbot.

@@ -77,7 +77,7 @@ export const ALLOWED_POST_LOGIN_PATHS = new Set([
   '/short.html',
 ]);
 
-export const LEGACY_UNMIGRATED_PATHS = ['/admin.html'];
+export const LEGACY_UNMIGRATED_PATHS: string[] = [];
 
 export function readCustToken(key: string): string {
   try {

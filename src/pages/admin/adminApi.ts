@@ -166,6 +166,7 @@ export function isAdminTabAllowed(
     return hasAdminPerm(session, 'analytics', 'view') || hasAdminPerm(session, 'staff_buckets', 'view');
   }
   if (tabName === 'notifications') return hasAdminPerm(session, 'notifications', 'view');
+  if (tabName === 'shipping-packaging') return hasAdminPerm(session, 'settings_delivery', 'view');
   if (tabName === 'settings') {
     return (
       hasAdminPerm(session, 'settings_banners', 'view') ||
@@ -188,6 +189,7 @@ export function getFirstAllowedAdminTab(session: AdminConsoleSession | null): Ad
     'offers',
     'analytics',
     'manual-invoices',
+    'shipping-packaging',
     'settings',
   ];
   return order.find((t) => isAdminTabAllowed(session, t)) || 'notifications';
@@ -261,3 +263,117 @@ export function playAdminChime(): void {
     // ignore Web Audio restrictions
   }
 }
+
+export async function adminDownloadFile(
+  url: string,
+  options: {
+    method?: 'GET' | 'POST';
+    body?: unknown;
+    fallbackFileName: string;
+    roleHint?: AdminConsoleRole;
+    onUnauthorized?: () => void;
+    openInline?: boolean;
+  }
+): Promise<string> {
+  const method = options.method || 'POST';
+  const headers: Record<string, string> = {};
+  const bearerToken = readConsoleBearerToken(options.roleHint);
+  if (bearerToken) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  }
+  if (method !== 'GET') {
+    headers['Content-Type'] = 'application/json';
+    headers['X-Requested-With'] = 'XMLHttpRequest';
+  }
+  const res = await fetch(url, {
+    method,
+    credentials: 'include',
+    cache: 'no-store',
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+  if (!res.ok) {
+    if (res.status === 401) {
+      clearConsoleBearerTokens();
+      options.onUnauthorized?.();
+    }
+    let msg = `Download failed (HTTP ${res.status}).`;
+    try {
+      const json = (await res.json()) as { error?: string };
+      if (json?.error) msg = json.error;
+    } catch {
+      // ignore non-json error
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const disp = res.headers.get('Content-Disposition') || '';
+  const match = disp.match(/filename="?([^";\n]+)"?/i);
+  const fileName = (match?.[1] || options.fallbackFileName).trim();
+  const blobUrl = URL.createObjectURL(blob);
+  if (options.openInline) {
+    window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+  } else {
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 5_000);
+  }
+  return fileName;
+}
+
+export function downloadCsvFile(
+  fileName: string,
+  headers: string[],
+  rows: Array<Array<string | number | boolean | null | undefined>>
+): void {
+  const escape = (val: unknown): string => {
+    const str = val === null || val === undefined ? '' : String(val);
+    if (/[",\n\r]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\r\n');
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 5_000);
+}
+
+export type OrderStageKey =
+  | 'All'
+  | 'New'
+  | 'Confirmed'
+  | 'ToBePacked'
+  | 'PackedReady'
+  | 'Dispatched'
+  | 'Cancelled';
+
+export function getOrderEffectiveStage(order: {
+  orderStatus?: string;
+  paymentStatus?: string;
+  paidAt?: string | null;
+  toBePacked?: boolean;
+  packedReady?: boolean;
+}): Exclude<OrderStageKey, 'All'> {
+  const st = String(order.orderStatus || 'New');
+  const pay = String(order.paymentStatus || 'Pending');
+  const paid = pay === 'Paid' || Boolean(order.paidAt);
+  if (st === 'Cancelled' || st === 'Refunded' || pay === 'Refunded') return 'Cancelled';
+  if (st === 'Dispatched') return 'Dispatched';
+  if (st === 'PackedReady' || Boolean(order.packedReady)) return 'PackedReady';
+  if (st === 'ToBePacked' || Boolean(order.toBePacked)) return 'ToBePacked';
+  if (paid || st === 'Confirmed' || st === 'Paid') return 'Confirmed';
+  return 'New';
+}
+

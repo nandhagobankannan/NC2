@@ -61,7 +61,7 @@ export const AdminLoginPage: React.FC = () => {
         );
         if (!active) return;
         if (status.authenticated) {
-          window.location.replace('/admin.html');
+          window.location.replace('/admin');
           return;
         }
         setMode(status.needsSetup ? 'setup' : 'login');
@@ -98,7 +98,7 @@ export const AdminLoginPage: React.FC = () => {
         }
       );
       if (data?.token) writePortalToken(ADMIN_BEARER_KEY, data.token);
-      window.location.replace('/admin.html');
+      window.location.replace('/admin');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not complete setup.');
     } finally {
@@ -121,7 +121,7 @@ export const AdminLoginPage: React.FC = () => {
         }
       );
       if (data?.token) writePortalToken(ADMIN_BEARER_KEY, data.token);
-      window.location.replace('/admin.html');
+      window.location.replace('/admin');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Invalid credentials.');
     } finally {
@@ -238,14 +238,14 @@ export const AdminLoginPage: React.FC = () => {
             'GET'
           );
           if (status.authenticated) {
-            window.location.replace('/admin.html');
+            window.location.replace('/admin');
             return;
           }
         } catch {
           // fall through to cookie-blocked notice
         }
         setSuccessMsg('');
-        setCookieBlockedTarget('/admin.html');
+        setCookieBlockedTarget('/admin');
       } else if (msg.type === 'OAUTH_AUTH_ERROR') {
         done = true;
         cleanup();
@@ -295,7 +295,7 @@ export const AdminLoginPage: React.FC = () => {
           'GET'
         );
         if (status.authenticated) {
-          window.location.replace('/admin.html');
+          window.location.replace('/admin');
         }
       } catch {
         // ignore poll error

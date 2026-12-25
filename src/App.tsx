@@ -44,6 +44,7 @@ export default function App() {
                 <Routes>
                   {/* Standalone Portal Entry Routes (no storefront header/footer) */}
                   <Route path="/admin" element={<AdminPortalPage />} />
+                  <Route path="/admin.html" element={<AdminPortalPage />} />
                   <Route path="/admin-login" element={<AdminLoginPage />} />
                   <Route path="/admin-login.html" element={<AdminLoginPage />} />
                   <Route path="/staff-login" element={<StaffLoginPage />} />

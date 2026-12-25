@@ -41,7 +41,7 @@ export const StaffLoginPage: React.FC = () => {
           'GET'
         );
         if (active && status.authenticated) {
-          window.location.replace('/admin.html?portal=staff');
+          window.location.replace('/admin?portal=staff');
         }
       } catch {
         // Stay on sign-in screen
@@ -66,7 +66,7 @@ export const StaffLoginPage: React.FC = () => {
         { username: username.trim(), password }
       );
       if (data?.token) writePortalToken(STAFF_BEARER_KEY, data.token);
-      window.location.replace('/admin.html?portal=staff');
+      window.location.replace('/admin?portal=staff');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
@@ -160,13 +160,13 @@ export const StaffLoginPage: React.FC = () => {
             'GET'
           );
           if (status.authenticated) {
-            window.location.replace('/admin.html?portal=staff');
+            window.location.replace('/admin?portal=staff');
             return;
           }
         } catch {
           // fall through to cookie-blocked notice
         }
-        setCookieBlockedTarget('/admin.html?portal=staff');
+        setCookieBlockedTarget('/admin?portal=staff');
       } else if (msg.type === 'OAUTH_AUTH_ERROR') {
         done = true;
         cleanup();
@@ -216,7 +216,7 @@ export const StaffLoginPage: React.FC = () => {
           'GET'
         );
         if (status.authenticated) {
-          window.location.replace('/admin.html?portal=staff');
+          window.location.replace('/admin?portal=staff');
         }
       } catch {
         // ignore poll error

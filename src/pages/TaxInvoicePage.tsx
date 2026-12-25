@@ -966,7 +966,7 @@ export const TaxInvoicePage: React.FC = () => {
             {errorMsg || 'Unable to load this invoice.'}
           </p>
           {fromAdmin ? (
-            <a className="nc-invoice-btn nc-invoice-btn-primary" href="/admin.html">
+            <a className="nc-invoice-btn nc-invoice-btn-primary" href="/admin">
               Back to Admin Console
             </a>
           ) : (
@@ -1552,7 +1552,7 @@ export const TaxInvoicePage: React.FC = () => {
               </button>
             )}
             {fromAdmin ? (
-              <a className="nc-invoice-btn" href="/admin.html">
+              <a className="nc-invoice-btn" href="/admin">
                 Back to Admin Console
               </a>
             ) : (

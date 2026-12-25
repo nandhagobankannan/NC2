@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 
 const MODULE_DIR = import.meta.dirname;
 const ROOT_DIR =
-  MODULE_DIR && fs.existsSync(path.resolve(MODULE_DIR, 'index.html'))
+  MODULE_DIR && fs.existsSync(path.resolve(MODULE_DIR, 'storefront.html'))
     ? MODULE_DIR
     : process.cwd();
 
@@ -84,8 +84,6 @@ export default defineConfig(() => {
       rollupOptions: {
         input: {
           storefront: path.resolve(ROOT_DIR, 'storefront.html'),
-          main: path.resolve(ROOT_DIR, 'index.html'),
-          admin: path.resolve(ROOT_DIR, 'admin.html'),
         },
       },
     },

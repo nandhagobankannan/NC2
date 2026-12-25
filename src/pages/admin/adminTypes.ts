@@ -6,6 +6,7 @@ export type AdminTabKey =
   | 'offers'
   | 'analytics'
   | 'manual-invoices'
+  | 'shipping-packaging'
   | 'settings'
   | 'notifications'
   | 'ledger';
@@ -36,6 +37,13 @@ export interface StaffAccount {
   isActive: boolean;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface StaffBucketMember {
+  id: string;
+  username: string;
+  fullName: string;
+  isActive: boolean;
 }
 
 export interface AdminAccount {
@@ -69,33 +77,103 @@ export interface AdminNotificationItem {
   title: string;
   message: string;
   ctaLabel?: string;
-  taskType?: 'order_review' | 'order_mark_paid' | 'order_dispatch' | 'order_refund' | 'product_restock' | string;
+  taskType?:
+    | 'order_review'
+    | 'order_mark_paid'
+    | 'order_dispatch'
+    | 'order_refund'
+    | 'product_restock'
+    | string;
   orderId?: string;
   productId?: string;
   read?: boolean;
   createdAt?: string;
 }
 
+export interface AdminOrderItem {
+  productId?: string;
+  id?: string;
+  sku?: string;
+  title?: string;
+  category?: string;
+  size?: string;
+  color?: string;
+  variant?: string;
+  quantity?: number;
+  price?: number;
+  unitPrice?: number;
+  mrp?: number;
+  lineTotal?: number;
+  image_url?: string;
+  imageUrl?: string;
+  image?: string;
+}
+
+export interface AdminOrderDispatchDetails {
+  courierId?: string;
+  courierName?: string;
+  courierCode?: string;
+  trackingMode?: string;
+  awbNumber?: string;
+  trackingLink?: string;
+  supportPhone?: string;
+  supportEmail?: string;
+  dispatchedAt?: string;
+}
+
+export interface AdminOrderRefundDetails {
+  refundedAt?: string;
+  amount?: number;
+  reason?: string;
+  mode?: string;
+  razorpayRefundId?: string;
+  status?: string;
+}
+
 export interface AdminOrderSummary {
   id: string;
   orderNumber?: string;
+  invoiceNumber?: string;
+  adminInvoiceToken?: string;
   customerName?: string;
+  customerPhone?: string;
+  customerPhoneWa?: string;
+  customerEmail?: string;
+  customerGstin?: string;
+  customerBusinessName?: string;
+  doorNumber?: string;
+  streetName?: string;
+  townVillage?: string;
+  cityName?: string;
   deliveryState?: string;
+  pincode?: string;
+  deliveryAddress?: string;
+  deliveryNotes?: string;
   subtotal?: number;
+  itemsSubtotal?: number;
+  deliveryCharge?: number;
+  totalSavings?: number;
+  totalUnits?: number;
   orderStatus?: string;
   paymentStatus?: string;
-  paidAt?: string;
-  cancelledAt?: string;
-  lastPaymentRequestedAt?: string;
+  paymentMode?: string;
+  paymentUtr?: string;
+  paidAt?: string | null;
+  toBePacked?: boolean;
+  toBePackedAt?: string | null;
+  packedReady?: boolean;
+  packedReadyAt?: string | null;
+  dispatchedAt?: string | null;
+  cancelledAt?: string | null;
+  refundedAt?: string | null;
+  lastPaymentRequestedAt?: string | null;
   cancellationReason?: string;
-  refundDetails?: { refundedAt?: string } | null;
-  items?: Array<{
-    sku?: string;
-    title?: string;
-    category?: string;
-    size?: string;
-    quantity?: number;
-  }>;
+  dispatchDetails?: AdminOrderDispatchDetails | null;
+  refundDetails?: AdminOrderRefundDetails | null;
+  assignedStaffId?: string;
+  assignedStaffUsername?: string;
+  assignedAt?: string | null;
+  items?: AdminOrderItem[];
   createdAt?: string;
 }
 
@@ -105,10 +183,245 @@ export interface AdminProductSummary {
   title: string;
   category: string;
   subcategory: string;
+  fabric?: string;
+  description?: string;
+  price?: number;
+  mrp?: number;
+  discount_price?: number | null;
+  discount_percent?: number | null;
+  cost_price?: number | null;
+  cost_gst_mode?: string;
+  gst_category_id?: string | null;
+  offer_zone?: boolean;
   sizes?: string[];
   size_stock?: Record<string, number>;
+  size_prices?: Record<string, number>;
   stock_quantity: number;
   out_of_stock?: boolean;
+  image_url?: string;
+  images?: string[];
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AdminCourier {
+  id: string;
+  name: string;
+  trackingUrl?: string;
+  tracking_url?: string;
+  supportPhone?: string;
+  support_phone?: string;
+  supportEmail?: string;
+  support_email?: string;
+  trackingMode?: string;
+  courierCode?: string;
+}
+
+export interface AdminNotice {
+  id?: string;
+  text: string;
+  link?: string;
+  active?: boolean;
+}
+
+export interface AdminBanner {
+  id?: string;
+  title?: string;
+  subtitle?: string;
+  imageUrl?: string;
+  image_url?: string;
+  linkUrl?: string;
+  link_url?: string;
+  ctaLabel?: string;
+  active?: boolean;
+}
+
+export interface AdminYouTubeShort {
+  id?: string;
+  title?: string;
+  url: string;
+}
+
+export interface AdminSocialLinks {
+  instagram?: string;
+  facebook?: string;
+  youtube?: string;
+  gmail?: string;
+  whatsapp?: string;
+}
+
+export interface AdminStoreFooterInfo {
+  address?: string;
+  phone?: string;
+  supportEmail?: string;
+  gstNumber?: string;
+  googleMapsUrl?: string;
+}
+
+export interface AdminStorePolicies {
+  lastUpdated?: string;
+  termsAndConditions?: string;
+  returnAndRefund?: string;
+  shippingAndDelivery?: string;
+  privacyPolicy?: string;
+}
+
+export interface AdminDeliveryCharges {
+  defaultPrice: number;
+  statePrices: Record<string, number>;
+}
+
+export interface AdminPackagingCharges {
+  enabled: boolean;
+  amount: number;
+  label?: string;
+  perOrder?: boolean;
+}
+
+export interface AdminSellerTaxProfile {
+  legalName: string;
+  tradeName: string;
+  gstin: string;
+  phone: string;
+  email: string;
+  address: string;
+  shipFromAddress?: string;
+  state: string;
+  stateCode: string;
+  signatureImageUrl?: string;
+  termsAndConditions?: string;
+}
+
+export interface AdminShippingGstRule {
+  mode: 'highest_item_rate' | 'custom';
+  customRate: number;
+}
+
+export interface AdminGstCategory {
+  id: string;
+  name: string;
+  rule_type?: 'fixed' | 'threshold';
+  ruleType?: 'fixed' | 'threshold';
+  hsn_code?: string;
+  hsnCode?: string;
+  fixed_rate?: number | null;
+  fixedRate?: number | null;
+  gstRate?: number;
+  threshold_amount?: number | null;
+  thresholdAmount?: number | null;
+  applicablePriceThreshold?: number | null;
+  low_rate?: number | null;
+  lowRate?: number | null;
+  high_rate?: number | null;
+  highRate?: number | null;
+  sort_order?: number;
+  description?: string;
+  isDefault?: boolean;
+}
+
+export interface AdminStoreSettings {
+  whatsappNumber?: string;
+  socialLinks?: AdminSocialLinks;
+  storeFooterInfo?: AdminStoreFooterInfo;
+  storePolicies?: AdminStorePolicies;
+  youtubeShorts?: AdminYouTubeShort[];
+  homeBanners?: AdminBanner[];
+  hiddenCategories?: string[];
+  orderDeletionLocked?: boolean;
+  deliveryCharges?: AdminDeliveryCharges;
+  packagingCharges?: AdminPackagingCharges;
+  sellerTaxProfile?: AdminSellerTaxProfile;
+  shippingGstRule?: AdminShippingGstRule;
+}
+
+export interface AdminBootstrapResponse {
+  supabaseConfigured?: boolean;
+  supabaseWarning?: string;
+  version?: number;
+  orders?: AdminOrderSummary[];
+  products?: AdminProductSummary[];
+  categories?: { saree?: string[]; blouse?: string[] };
+  categoryImages?: Record<string, string>;
+  hiddenCategories?: string[];
+  notices?: AdminNotice[];
+  couriers?: AdminCourier[];
+  gstCategories?: AdminGstCategory[];
+  notifications?: AdminNotificationItem[];
+  settings?: AdminStoreSettings;
+  staffBucketMembers?: StaffBucketMember[];
+  staffPermissions?: Record<string, unknown>;
+  adminPermissions?: Record<string, unknown>;
+  actorRole?: AdminConsoleRole;
+  actorId?: string;
+  actorUsername?: string;
+  actorDisplayName?: string;
+  isPermanent?: boolean;
+  actorPermissions?: AdminPermissionsMap;
+}
+
+export interface AdminCustomerRecord {
+  id: string;
+  fullName: string;
+  email: string;
+  whatsappNumber: string;
+  bagItems: Array<{ productId?: string; title?: string; quantity?: number }>;
+  savedAddressesCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ManualInvoiceLineItem {
+  title: string;
+  sku: string;
+  size: string;
+  hsnCode: string;
+  quantity: number;
+  unitPrice: number;
+  mrp?: number;
+  gstRate: number;
+}
+
+export interface ManualInvoiceRecord {
+  id: string;
+  docType: 'b2c' | 'b2b' | 'credit_note';
+  pricingMode: 'inclusive' | 'exclusive';
+  invoiceNumber: string;
+  invoiceDate: string;
+  orderReference?: string;
+  customerName: string;
+  customerBusinessName?: string;
+  customerGstin?: string;
+  customerPhone?: string;
+  customerEmail?: string;
+  billingAddress?: string;
+  deliveryAddress?: string;
+  deliveryState?: string;
+  pincode?: string;
+  shippingCharge?: number;
+  shippingGstRate?: number;
+  notes?: string;
+  creditNoteMeta?: {
+    originalInvoiceNumber?: string;
+    originalInvoiceDate?: string;
+    reason?: string;
+  } | null;
+  items: ManualInvoiceLineItem[];
+  gstBreakdown?: {
+    supplyType?: string;
+    totals?: {
+      itemsInclusive?: number;
+      deliveryInclusive?: number;
+      taxableTotal?: number;
+      cgstTotal?: number;
+      sgstTotal?: number;
+      igstTotal?: number;
+      totalGst?: number;
+      grandTotal?: number;
+    };
+  };
+  createdAt?: string;
+  updatedAt?: string;
+  createdBy?: string;
 }
 
 export interface AdminTabMeta {
@@ -126,48 +439,56 @@ export const ADMIN_TABS: readonly AdminTabMeta[] = [
     label: 'Staff Buckets',
     shortLabel: 'Orders',
     icon: 'fa-solid fa-layer-group',
-    migrated: false,
-    description: 'Order queue, staff bucket assignment, packing slips, dispatch, cancellation, and refund modals.',
+    migrated: true,
+    description: 'Order queue, staff bucket assignment, packing slips, 4×6 invoices, dispatch, cancellation, and refunds.',
   },
   {
     key: 'inventory',
     label: 'Inventory',
     shortLabel: 'Inventory',
     icon: 'fa-solid fa-boxes-stacked',
-    migrated: false,
-    description: 'Catalog overview, categories, product editor, per-size pricing/stock, and Google Sheets export.',
+    migrated: true,
+    description: 'Catalog overview, categories, product editor, per-size pricing/stock, and PDF/CSV export.',
   },
   {
     key: 'offers',
     label: 'Offer Zone',
     shortLabel: 'Offers',
     icon: 'fa-solid fa-tags',
-    migrated: false,
-    description: 'Discount campaigns, offer zone curation, banners, and promotional scheduling.',
+    migrated: true,
+    description: 'Discount pricing, offer zone curation, and promotional markdown controls.',
   },
   {
     key: 'analytics',
     label: 'Order Analytics',
     shortLabel: 'Analytics',
     icon: 'fa-solid fa-chart-column',
-    migrated: false,
-    description: 'Ranked product sales, customer repeat buyers, GST/GSTR-1 reports, and HSN summary tables.',
+    migrated: true,
+    description: 'Sales charts, top products, customer directory, GST/GSTR-1 reports, and Invoice Vault.',
   },
   {
     key: 'manual-invoices',
     label: 'GST Invoice',
     shortLabel: 'Invoices',
     icon: 'fa-solid fa-file-invoice-dollar',
-    migrated: false,
-    description: 'Manual GST invoice studio, credit notes, A4 preview, signature stamp editor, and history.',
+    migrated: true,
+    description: 'Manual B2C/B2B GST invoices, credit notes, A4 PDF downloads, and saved invoice history.',
+  },
+  {
+    key: 'shipping-packaging',
+    label: 'Shipping & Packaging',
+    shortLabel: 'Shipping',
+    icon: 'fa-solid fa-truck-ramp-box',
+    migrated: true,
+    description: 'Courier weight slabs, packaging fees, shared GST mode, free shipping threshold, and live calculator.',
   },
   {
     key: 'settings',
     label: 'Settings',
     shortLabel: 'Settings',
     icon: 'fa-solid fa-sliders',
-    migrated: false,
-    description: 'Delivery & packaging charges, couriers, Razorpay, policies, banners, and role permissions.',
+    migrated: true,
+    description: 'Tax profile, couriers, banners, policies, permissions, and system health.',
   },
   {
     key: 'notifications',
@@ -185,4 +506,39 @@ export const ADMIN_TABS: readonly AdminTabMeta[] = [
     migrated: true,
     description: 'Staff and admin access directory, Google Sign-In linking, and password reset passcode.',
   },
+] as const;
+
+export const INDIAN_STATES = [
+  'Andhra Pradesh',
+  'Arunachal Pradesh',
+  'Assam',
+  'Bihar',
+  'Chhattisgarh',
+  'Delhi',
+  'Goa',
+  'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jammu and Kashmir',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Ladakh',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Manipur',
+  'Meghalaya',
+  'Mizoram',
+  'Nagaland',
+  'Odisha',
+  'Puducherry',
+  'Punjab',
+  'Rajasthan',
+  'Sikkim',
+  'Tamil Nadu',
+  'Telangana',
+  'Tripura',
+  'Uttar Pradesh',
+  'Uttarakhand',
+  'West Bengal',
 ] as const;

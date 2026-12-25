@@ -2,8 +2,15 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useToast } from '../../context/ToastContext';
 import { BRAND_LOGO_URL } from '../../lib/api';
+import { AdminAnalyticsTab } from './AdminAnalyticsTab';
+import { AdminInventoryTab } from './AdminInventoryTab';
 import { AdminLedgerTab } from './AdminLedgerTab';
+import { AdminManualInvoicesTab } from './AdminManualInvoicesTab';
 import { AdminNotificationsTab } from './AdminNotificationsTab';
+import { AdminOffersTab } from './AdminOffersTab';
+import { AdminSettingsTab } from './AdminSettingsTab';
+import { AdminShippingPackagingTab } from './AdminShippingPackagingTab';
+import { AdminStaffBucketsTab } from './AdminStaffBucketsTab';
 import {
   ADMIN_NOTIFS_STORAGE_KEY,
   ADMIN_SOUND_PREF_KEY,
@@ -19,11 +26,17 @@ import {
 } from './adminApi';
 import {
   ADMIN_TABS,
+  type AdminBootstrapResponse,
   type AdminConsoleSession,
+  type AdminCourier,
+  type AdminGstCategory,
+  type AdminNotice,
   type AdminNotificationItem,
   type AdminOrderSummary,
   type AdminProductSummary,
+  type AdminStoreSettings,
   type AdminTabKey,
+  type StaffBucketMember,
 } from './adminTypes';
 
 function readInitialHashTab(): AdminTabKey | null {
@@ -44,9 +57,18 @@ export const AdminPortalPage: React.FC = () => {
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
 
-  // Live data for Notifications tab & badges
+  // Live bootstrap data for all native React tabs & badges
   const [orders, setOrders] = useState<AdminOrderSummary[]>([]);
   const [products, setProducts] = useState<AdminProductSummary[]>([]);
+  const [categories, setCategories] = useState<{ saree?: string[]; blouse?: string[] }>({});
+  const [hiddenCategories, setHiddenCategories] = useState<string[]>([]);
+  const [notices, setNotices] = useState<AdminNotice[]>([]);
+  const [couriers, setCouriers] = useState<AdminCourier[]>([]);
+  const [gstCategories, setGstCategories] = useState<AdminGstCategory[]>([]);
+  const [settings, setSettings] = useState<AdminStoreSettings>({});
+  const [staffMembers, setStaffMembers] = useState<StaffBucketMember[]>([]);
+  const [focusOrderId, setFocusOrderId] = useState('');
+  const [focusProductId, setFocusProductId] = useState('');
   const [feedItems, setFeedItems] = useState<AdminNotificationItem[]>(() => {
     try {
       const raw = window.localStorage.getItem(ADMIN_NOTIFS_STORAGE_KEY);
@@ -133,11 +155,20 @@ export const AdminPortalPage: React.FC = () => {
             // ignore
           }
           setSession(normalized);
+          const params = new URLSearchParams(location.search);
+          const qOrderId = (params.get('orderId') || '').trim();
+          const qProductId = (params.get('productId') || '').trim();
           const hashTab = readInitialHashTab();
           const initialTab =
-            hashTab && isAdminTabAllowed(normalized, hashTab)
-              ? hashTab
-              : getFirstAllowedAdminTab(normalized);
+            qOrderId && isAdminTabAllowed(normalized, 'staff-buckets')
+              ? 'staff-buckets'
+              : qProductId && isAdminTabAllowed(normalized, 'inventory')
+                ? 'inventory'
+                : hashTab && isAdminTabAllowed(normalized, hashTab)
+                  ? hashTab
+                  : getFirstAllowedAdminTab(normalized);
+          if (qOrderId) setFocusOrderId(qOrderId);
+          if (qProductId) setFocusProductId(qProductId);
           setActiveTab(initialTab);
           setAuthChecked(true);
           return;
@@ -155,20 +186,26 @@ export const AdminPortalPage: React.FC = () => {
     };
   }, [location.search]);
 
-  // Load admin bootstrap data for Notifications KPIs & feed
+  // Load full admin bootstrap data for all native React tabs
   const loadBootstrap = useCallback(async () => {
     if (!session) return;
     try {
-      const data = await adminApiRequest<{
-        orders?: AdminOrderSummary[];
-        products?: AdminProductSummary[];
-        notifications?: AdminNotificationItem[];
-      }>('/api/admin/bootstrap', {
+      const data = await adminApiRequest<AdminBootstrapResponse>('/api/admin/bootstrap', {
         roleHint: session.role,
         onUnauthorized: handleUnauthorized,
       });
       if (Array.isArray(data.orders)) setOrders(data.orders);
       if (Array.isArray(data.products)) setProducts(data.products);
+      if (data.categories && typeof data.categories === 'object') setCategories(data.categories);
+      if (Array.isArray(data.hiddenCategories)) setHiddenCategories(data.hiddenCategories);
+      else if (Array.isArray(data.settings?.hiddenCategories)) {
+        setHiddenCategories(data.settings.hiddenCategories);
+      }
+      if (Array.isArray(data.notices)) setNotices(data.notices);
+      if (Array.isArray(data.couriers)) setCouriers(data.couriers);
+      if (Array.isArray(data.gstCategories)) setGstCategories(data.gstCategories);
+      if (data.settings && typeof data.settings === 'object') setSettings(data.settings);
+      if (Array.isArray(data.staffBucketMembers)) setStaffMembers(data.staffBucketMembers);
       if (Array.isArray(data.notifications)) {
         setFeedItems(data.notifications);
         try {
@@ -344,8 +381,6 @@ export const AdminPortalPage: React.FC = () => {
     );
   }
 
-  const activeMeta = ADMIN_TABS.find((t) => t.key === activeTab) || ADMIN_TABS[0];
-
   return (
     <div className="min-h-screen flex flex-col bg-ivory text-[#1B1224] overflow-x-hidden">
       {isOffline && (
@@ -396,13 +431,6 @@ export const AdminPortalPage: React.FC = () => {
               <span>React Admin Console · {session.role === 'staff' ? 'Staff Portal' : 'Admin Portal'}</span>
             </span>
             <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-              <a
-                href="/admin.html"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-gold-soft hover:bg-[#EDD090] text-[11px] sm:text-xs font-semibold text-[#2F094B] transition-colors whitespace-nowrap"
-              >
-                <i className="fa-solid fa-grid-2 text-[11px]" aria-hidden="true" />
-                <span>Open Full Legacy Console</span>
-              </a>
               <Link
                 to="/"
                 target="_blank"
@@ -482,6 +510,85 @@ export const AdminPortalPage: React.FC = () => {
         </div>
 
         {/* Active Tab Content */}
+        {activeTab === 'staff-buckets' && (
+          <AdminStaffBucketsTab
+            session={session}
+            orders={orders}
+            couriers={couriers}
+            staffMembers={staffMembers}
+            orderDeletionLocked={Boolean(settings.orderDeletionLocked)}
+            focusOrderId={focusOrderId}
+            onClearFocusOrder={() => setFocusOrderId('')}
+            onRefresh={loadBootstrap}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {activeTab === 'inventory' && (
+          <AdminInventoryTab
+            session={session}
+            products={products}
+            categories={categories}
+            hiddenCategories={hiddenCategories}
+            gstCategories={gstCategories}
+            focusProductId={focusProductId}
+            onClearFocusProduct={() => setFocusProductId('')}
+            onRefresh={loadBootstrap}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {activeTab === 'offers' && (
+          <AdminOffersTab
+            session={session}
+            products={products}
+            onRefresh={loadBootstrap}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {activeTab === 'analytics' && (
+          <AdminAnalyticsTab
+            session={session}
+            orders={orders}
+            products={products}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {activeTab === 'manual-invoices' && (
+          <AdminManualInvoicesTab
+            session={session}
+            sellerTaxProfile={settings.sellerTaxProfile}
+            onUnauthorized={handleUnauthorized}
+          />
+        )}
+
+        {activeTab === 'shipping-packaging' && (
+          <AdminShippingPackagingTab
+            session={session}
+            onUnauthorized={handleUnauthorized}
+            onRefreshStoreSettings={loadBootstrap}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <AdminSettingsTab
+            session={session}
+            settings={settings}
+            notices={notices}
+            couriers={couriers}
+            gstCategories={gstCategories}
+            onRefresh={loadBootstrap}
+            onUnauthorized={handleUnauthorized}
+            onOpenShippingPackaging={
+              isAdminTabAllowed(session, 'shipping-packaging')
+                ? () => handleSelectTab('shipping-packaging')
+                : undefined
+            }
+          />
+        )}
+
         {activeTab === 'notifications' && (
           <AdminNotificationsTab
             session={session}
@@ -497,46 +604,23 @@ export const AdminPortalPage: React.FC = () => {
             onEnablePush={handleEnablePush}
             onDisablePush={handleDisablePush}
             onUnauthorized={handleUnauthorized}
+            onOpenOrder={(orderId) => {
+              if (isAdminTabAllowed(session, 'staff-buckets')) {
+                setFocusOrderId(orderId);
+                handleSelectTab('staff-buckets');
+              }
+            }}
+            onOpenProduct={(productId) => {
+              if (isAdminTabAllowed(session, 'inventory')) {
+                setFocusProductId(productId);
+                handleSelectTab('inventory');
+              }
+            }}
           />
         )}
 
         {activeTab === 'ledger' && (
           <AdminLedgerTab session={session} onUnauthorized={handleUnauthorized} />
-        )}
-
-        {!activeMeta.migrated && (
-          <section className="bg-white border border-stonewarm rounded-2xl p-6 sm:p-10 shadow-sm text-center space-y-4">
-            <div className="w-14 h-14 rounded-2xl bg-sand text-[#431067] mx-auto flex items-center justify-center">
-              <i className={`${activeMeta.icon} text-xl`} aria-hidden="true" />
-            </div>
-            <div className="space-y-1.5 max-w-lg mx-auto">
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-[#431067]">
-                Migration In Progress
-              </p>
-              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-stone-900">
-                {activeMeta.label}
-              </h1>
-              <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
-                {activeMeta.description} This section is still running on the full legacy console while we migrate each admin module safely into React.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-              <a
-                href={`/admin.html#${activeMeta.key}`}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#431067] hover:bg-[#2F094B] rounded-lg shadow-sm transition-colors"
-              >
-                <i className="fa-solid fa-arrow-up-right-from-square text-xs text-gold-soft" aria-hidden="true" />
-                <span>Open {activeMeta.label}</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => handleSelectTab('notifications')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#431067] bg-sand hover:bg-stonewarm/70 border border-[#431067]/25 rounded-lg transition-colors cursor-pointer"
-              >
-                <span>Back to Notifications</span>
-              </button>
-            </div>
-          </section>
         )}
       </main>
 

@@ -1,9 +1,9 @@
 /* Service worker dedicated to OS-level Web Push & Admin PWA app-shell offline support. */
 const DEFAULT_ICON = '/pwa-192x192.png';
 const DEFAULT_BADGE = '/push-badge-96x96.png';
-const ADMIN_CACHE_NAME = 'neydhal-admin-pwa-v3';
+const ADMIN_CACHE_NAME = 'neydhal-admin-pwa-v4';
 const ADMIN_PRECACHE_URLS = [
-  '/admin.html',
+  '/admin',
   '/admin-manifest.webmanifest',
   '/admin-auth-gate.js',
   '/favicon.ico',
@@ -17,19 +17,23 @@ const ADMIN_CACHEABLE_PATHS = new Set(ADMIN_PRECACHE_URLS);
 
 function sanitizeAdminPath(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
-    return '/admin.html#notifications';
+    return '/admin#notifications';
   }
   try {
     const parsed = new URL(rawUrl, self.location.origin);
     if (parsed.origin !== self.location.origin) {
-      return '/admin.html#notifications';
+      return '/admin#notifications';
     }
-    if (!parsed.pathname.endsWith('/admin.html') && parsed.pathname !== '/admin.html') {
-      return '/admin.html#notifications';
+    const isLegacy = parsed.pathname === '/admin.html' || parsed.pathname.endsWith('/admin.html');
+    const isReact = parsed.pathname === '/admin' || parsed.pathname.endsWith('/admin');
+    if (!isLegacy && !isReact) {
+      return '/admin#notifications';
     }
-    return `${parsed.pathname}${parsed.search}${parsed.hash || '#notifications'}`;
+    const cleanPath = '/admin';
+    const cleanHash = parsed.hash === '#orders' ? '#staff-buckets' : parsed.hash || '#notifications';
+    return `${cleanPath}${parsed.search}${cleanHash}`;
   } catch {
-    return '/admin.html#notifications';
+    return '/admin#notifications';
   }
 }
 
@@ -71,7 +75,7 @@ self.addEventListener('fetch', (event) => {
   if (parsedUrl.origin !== self.location.origin) return;
   if (parsedUrl.pathname.startsWith('/api/')) return;
   if (!ADMIN_CACHEABLE_PATHS.has(parsedUrl.pathname) && req.mode !== 'navigate') return;
-  if (req.mode === 'navigate' && parsedUrl.pathname !== '/admin.html') return;
+  if (req.mode === 'navigate' && parsedUrl.pathname !== '/admin' && parsedUrl.pathname !== '/admin.html') return;
 
   event.respondWith(
     fetch(req)
@@ -86,7 +90,7 @@ self.addEventListener('fetch', (event) => {
         const cached = await caches.match(req);
         if (cached) return cached;
         if (req.mode === 'navigate') {
-          const shell = await caches.match('/admin.html');
+          const shell = await caches.match('/admin');
           if (shell) return shell;
         }
         return new Response('Offline — Admin console shell cached on previous visit.', {
@@ -154,7 +158,7 @@ self.addEventListener('push', (event) => {
     .then((clientList) => {
       for (let i = 0; i < clientList.length; i += 1) {
         const client = clientList[i];
-        if (client && client.url && client.url.indexOf('admin.html') !== -1 && typeof client.postMessage === 'function') {
+        if (client && client.url && (client.url.indexOf('/admin') !== -1) && typeof client.postMessage === 'function') {
           client.postMessage({ type: 'ADMIN_PUSH_RECEIVED', data: notifData });
         }
       }
@@ -188,7 +192,7 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (let i = 0; i < clientList.length; i += 1) {
         const client = clientList[i];
-        if (client.url && client.url.indexOf('admin.html') !== -1 && 'focus' in client) {
+        if (client.url && (client.url.indexOf('/admin') !== -1) && 'focus' in client) {
           return client.focus().then((focusedClient) => {
             if (focusedClient && typeof focusedClient.postMessage === 'function') {
               focusedClient.postMessage({ type: 'ADMIN_NOTIFICATION_CLICK', data: payload });

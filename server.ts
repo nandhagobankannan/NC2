@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { closePgPool, getPgConnectionHint, isPgConfigured, pingPg } from './db/pgPool.ts';
+import { closePgPool, getPgConnectionHint, getPgPool, isPgConfigured, pingPg } from './db/pgPool.ts';
 import { pgDb, type PgDbClient } from './db/pgQueryAdapter.ts';
 type SupabaseClient = PgDbClient;
 import * as webpush from 'web-push';
@@ -19,6 +19,14 @@ import {
   sanitizeWhatsAppParam,
   verifyWhatsAppWebhookToken,
 } from './lib/whatsapp.ts';
+import {
+  DEFAULT_SHIPPING_PACKAGING_RULES,
+  calculateShippingAndPackaging,
+  paiseToRupeeNumber,
+  validateShippingPackagingRules,
+  type ShippingPackagingRules,
+  type ShippingSlabOverride,
+} from './src/lib/shippingPackaging.ts';
 
 dotenv.config();
 
@@ -21792,7 +21800,7 @@ export function createApiApp(): express.Express {
           tag: `oos-transition:${savedProduct.id}:${nextQty}`,
           productId: savedProduct.id,
           taskType: 'product_restock',
-          url: `/admin.html?productId=${encodeURIComponent(savedProduct.id)}#inventory`,
+          url: `/admin?productId=${encodeURIComponent(savedProduct.id)}#inventory`,
         }).catch(() => {});
       } else if (plan.prevStockQty > 1 && nextQty === 1) {
         void sendAdminWebPush({
@@ -21804,7 +21812,7 @@ export function createApiApp(): express.Express {
           tag: `low-transition:${savedProduct.id}:${nextQty}`,
           productId: savedProduct.id,
           taskType: 'product_restock',
-          url: `/admin.html?productId=${encodeURIComponent(savedProduct.id)}#inventory`,
+          url: `/admin?productId=${encodeURIComponent(savedProduct.id)}#inventory`,
         }).catch(() => {});
       }
 
@@ -22045,7 +22053,7 @@ export function createApiApp(): express.Express {
         tag: `paid-order:${clientOrder.id}`,
         orderId: clientOrder.id,
         taskType: 'order_review',
-        url: `/admin.html?orderId=${encodeURIComponent(clientOrder.id)}#orders`,
+        url: `/admin?orderId=${encodeURIComponent(clientOrder.id)}#staff-buckets`,
       }).catch((pushErr) => {
         console.warn('Web push paid notification failed:', pushErr);
       }),
@@ -28712,7 +28720,7 @@ export function createApiApp(): express.Express {
           res.status(200).type('text/html; charset=utf-8').send(
             renderGoogleOAuthCallbackHtml(
               { type: 'OAUTH_AUTH_ERROR', role: 'admin', error: msg },
-              '/admin-login.html',
+              '/admin-login',
               msg
             )
           );
@@ -28740,7 +28748,7 @@ export function createApiApp(): express.Express {
         res.status(200).type('text/html; charset=utf-8').send(
           renderGoogleOAuthCallbackHtml(
             { type: 'OAUTH_AUTH_SUCCESS', role: 'admin', username: match.username, handoffCode },
-            '/admin.html',
+            '/admin',
             'Signed in. Returning to console...'
           )
         );
@@ -28759,7 +28767,7 @@ export function createApiApp(): express.Express {
           res.status(200).type('text/html; charset=utf-8').send(
             renderGoogleOAuthCallbackHtml(
               { type: 'OAUTH_AUTH_ERROR', role: 'staff', error: msg },
-              '/staff-login.html',
+              '/staff-login',
               msg
             )
           );
@@ -28770,7 +28778,7 @@ export function createApiApp(): express.Express {
           res.status(200).type('text/html; charset=utf-8').send(
             renderGoogleOAuthCallbackHtml(
               { type: 'OAUTH_AUTH_ERROR', role: 'staff', error: msg },
-              '/staff-login.html',
+              '/staff-login',
               msg
             )
           );
@@ -28797,7 +28805,7 @@ export function createApiApp(): express.Express {
         res.status(200).type('text/html; charset=utf-8').send(
           renderGoogleOAuthCallbackHtml(
             { type: 'OAUTH_AUTH_SUCCESS', role: 'staff', username: match.username, handoffCode },
-            '/admin.html?portal=staff',
+            '/admin?portal=staff',
             'Signed in. Opening staff portal...'
           )
         );
@@ -28827,7 +28835,7 @@ export function createApiApp(): express.Express {
               handoffCode,
               profile: { email: googleEmail, name: googleName, picture: googlePicture },
             },
-            '/customer-login.html?tab=register',
+            '/customer-login?tab=register',
             'Existing Google account verified. Returning to registration...'
           )
         );
@@ -28875,7 +28883,7 @@ export function createApiApp(): express.Express {
         res.status(200).type('text/html; charset=utf-8').send(
           renderGoogleOAuthCallbackHtml(
             { type: 'OAUTH_AUTH_SUCCESS', role: 'customer', customerId: custMatch.id, handoffCode },
-            '/my-account.html',
+            '/my-account',
             'Signed in. Opening My Account...'
           )
         );
@@ -28905,7 +28913,7 @@ export function createApiApp(): express.Express {
             handoffCode,
             profile: { email: googleEmail, name: googleName, picture: googlePicture },
           },
-          '/customer-login.html?tab=register',
+          '/customer-login?tab=register',
           'Google account verified. Please complete your registration.'
         )
       );
@@ -31495,7 +31503,7 @@ export function createApiApp(): express.Express {
             tag: `oos-transition:${savedProduct.id}:${nextQty}`,
             productId: savedProduct.id,
             taskType: 'product_restock',
-            url: `/admin.html?productId=${encodeURIComponent(savedProduct.id)}#inventory`,
+            url: `/admin?productId=${encodeURIComponent(savedProduct.id)}#inventory`,
           }).catch(() => {});
         } else if (prevStockQty > 1 && nextQty === 1) {
           void sendAdminWebPush({
@@ -31507,7 +31515,7 @@ export function createApiApp(): express.Express {
             tag: `low-transition:${savedProduct.id}:${nextQty}`,
             productId: savedProduct.id,
             taskType: 'product_restock',
-            url: `/admin.html?productId=${encodeURIComponent(savedProduct.id)}#inventory`,
+            url: `/admin?productId=${encodeURIComponent(savedProduct.id)}#inventory`,
           }).catch(() => {});
         }
 
@@ -33992,6 +34000,329 @@ export function createApiApp(): express.Express {
     }
   });
 
+  // ---------------------------------------------------------------------------
+  // Shipping & Packaging Rules (Exact-Paisa Engine + PostgreSQL Persistence)
+  // ---------------------------------------------------------------------------
+  let cachedShippingPackagingRules: ShippingPackagingRules | null = null;
+  let cachedShippingPackagingSource: 'postgres' | 'settings_fallback' | 'default' = 'default';
+
+  const isMissingRelationError = (err: unknown): boolean => {
+    const rec = err as { code?: string; message?: string } | null;
+    if (rec?.code === '42P01') return true;
+    return /relation .* does not exist/i.test(String(rec?.message || ''));
+  };
+
+  async function loadShippingPackagingRulesFromDb(): Promise<{
+    rules: ShippingPackagingRules;
+    source: 'postgres' | 'settings_fallback' | 'default';
+  }> {
+    const pool = getPgPool();
+    if (pool) {
+      try {
+        const ruleRes = await pool.query(
+          `SELECT id, is_active, primary_state, step_weight_kg, inside_state_rate_paise,
+                  outside_state_rate_paise, packaging_enabled, packaging_mode, packaging_amount_paise,
+                  packaging_weight_buffer_enabled, packaging_weight_buffer_kg, gst_rate_percent,
+                  gst_pricing_mode, free_threshold_enabled, free_threshold_min_subtotal_paise,
+                  free_threshold_scope, updated_at
+             FROM public.shipping_packaging_rules
+            WHERE id = $1
+            LIMIT 1`,
+          ['default']
+        );
+        if (ruleRes.rows.length > 0) {
+          const row = ruleRes.rows[0] as Record<string, unknown>;
+          const ovRes = await pool.query(
+            `SELECT slab_index, inside_state_price_paise, outside_state_price_paise
+               FROM public.shipping_slab_overrides
+              WHERE rule_id = $1
+              ORDER BY slab_index ASC`,
+            ['default']
+          );
+          const slabOverrides: ShippingSlabOverride[] = ovRes.rows.map((r) => ({
+            slabIndex: Number(r.slab_index),
+            insideStatePricePaise: Number(r.inside_state_price_paise),
+            outsideStatePricePaise: Number(r.outside_state_price_paise),
+          }));
+          const hydrated: ShippingPackagingRules = {
+            id: String(row.id || 'default'),
+            isActive: Boolean(row.is_active),
+            primaryState: String(row.primary_state || 'Tamil Nadu'),
+            stepWeightKg: Number(row.step_weight_kg) || 1,
+            insideStateRatePaise: Math.max(0, Math.round(Number(row.inside_state_rate_paise) || 0)),
+            outsideStateRatePaise: Math.max(0, Math.round(Number(row.outside_state_rate_paise) || 0)),
+            slabOverrides,
+            packagingEnabled: Boolean(row.packaging_enabled),
+            packagingMode:
+              row.packaging_mode === 'per_slab' || row.packaging_mode === 'per_item'
+                ? row.packaging_mode
+                : 'flat_per_order',
+            packagingAmountPaise: Math.max(0, Math.round(Number(row.packaging_amount_paise) || 0)),
+            packagingWeightBufferEnabled: Boolean(row.packaging_weight_buffer_enabled),
+            packagingWeightBufferKg: Math.max(0, Number(row.packaging_weight_buffer_kg) || 0),
+            gstRatePercent: Math.max(0, Math.min(100, Number(row.gst_rate_percent) || 0)),
+            gstPricingMode: row.gst_pricing_mode === 'exclusive' ? 'exclusive' : 'inclusive',
+            freeThresholdEnabled: Boolean(row.free_threshold_enabled),
+            freeThresholdMinSubtotalPaise: Math.max(
+              0,
+              Math.round(Number(row.free_threshold_min_subtotal_paise) || 0)
+            ),
+            freeThresholdScope:
+              row.free_threshold_scope === 'delivery_only' ? 'delivery_only' : 'both',
+            updatedAt: row.updated_at ? new Date(String(row.updated_at)).toISOString() : new Date().toISOString(),
+          };
+          cachedShippingPackagingRules = hydrated;
+          cachedShippingPackagingSource = 'postgres';
+          return { rules: hydrated, source: 'postgres' };
+        }
+      } catch (err) {
+        if (!isMissingRelationError(err)) {
+          console.warn('[ShippingPackaging] PostgreSQL load failed, trying fallback:', err);
+        }
+      }
+    }
+
+    // Fallback: read from store_settings.delivery_state_prices.__shippingPackagingRules if available
+    if (supabaseAdmin) {
+      try {
+        const settingsRow = await fetchStoreSettingsRow(supabaseAdmin, 'admin');
+        const stateMap = (settingsRow?.delivery_state_prices || {}) as Record<string, unknown>;
+        const embedded = stateMap.__shippingPackagingRules;
+        if (embedded && typeof embedded === 'object') {
+          const check = validateShippingPackagingRules(embedded);
+          if (check.ok) {
+            const embeddedObj = embedded as Record<string, unknown>;
+            const savedUpdatedAt =
+              typeof embeddedObj.updatedAt === 'string' && embeddedObj.updatedAt
+                ? embeddedObj.updatedAt
+                : check.rules.updatedAt;
+            const restored: ShippingPackagingRules = {
+              ...check.rules,
+              updatedAt: savedUpdatedAt,
+            };
+            cachedShippingPackagingRules = restored;
+            cachedShippingPackagingSource = 'settings_fallback';
+            return { rules: restored, source: 'settings_fallback' };
+          }
+        }
+      } catch (err) {
+        console.warn('[ShippingPackaging] store_settings fallback load failed:', err);
+      }
+    }
+
+    if (cachedShippingPackagingRules) {
+      return { rules: cachedShippingPackagingRules, source: cachedShippingPackagingSource };
+    }
+    return {
+      rules: { ...DEFAULT_SHIPPING_PACKAGING_RULES },
+      source: 'default',
+    };
+  }
+
+  async function saveShippingPackagingRulesToDb(
+    rules: ShippingPackagingRules
+  ): Promise<{ source: 'postgres' | 'settings_fallback' }> {
+    const pool = getPgPool();
+    let savedSource: 'postgres' | 'settings_fallback' = 'settings_fallback';
+
+    if (pool) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          `INSERT INTO public.shipping_packaging_rules (
+             id, is_active, primary_state, step_weight_kg, inside_state_rate_paise,
+             outside_state_rate_paise, packaging_enabled, packaging_mode, packaging_amount_paise,
+             packaging_weight_buffer_enabled, packaging_weight_buffer_kg, gst_rate_percent,
+             gst_pricing_mode, free_threshold_enabled, free_threshold_min_subtotal_paise,
+             free_threshold_scope, updated_at
+           )
+           VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12,
+             $13, $14, $15,
+             $16, $17
+           )
+           ON CONFLICT (id) DO UPDATE SET
+             is_active = EXCLUDED.is_active,
+             primary_state = EXCLUDED.primary_state,
+             step_weight_kg = EXCLUDED.step_weight_kg,
+             inside_state_rate_paise = EXCLUDED.inside_state_rate_paise,
+             outside_state_rate_paise = EXCLUDED.outside_state_rate_paise,
+             packaging_enabled = EXCLUDED.packaging_enabled,
+             packaging_mode = EXCLUDED.packaging_mode,
+             packaging_amount_paise = EXCLUDED.packaging_amount_paise,
+             packaging_weight_buffer_enabled = EXCLUDED.packaging_weight_buffer_enabled,
+             packaging_weight_buffer_kg = EXCLUDED.packaging_weight_buffer_kg,
+             gst_rate_percent = EXCLUDED.gst_rate_percent,
+             gst_pricing_mode = EXCLUDED.gst_pricing_mode,
+             free_threshold_enabled = EXCLUDED.free_threshold_enabled,
+             free_threshold_min_subtotal_paise = EXCLUDED.free_threshold_min_subtotal_paise,
+             free_threshold_scope = EXCLUDED.free_threshold_scope,
+             updated_at = EXCLUDED.updated_at`,
+          [
+            'default',
+            rules.isActive,
+            rules.primaryState,
+            rules.stepWeightKg,
+            rules.insideStateRatePaise,
+            rules.outsideStateRatePaise,
+            rules.packagingEnabled,
+            rules.packagingMode,
+            rules.packagingAmountPaise,
+            rules.packagingWeightBufferEnabled,
+            rules.packagingWeightBufferKg,
+            rules.gstRatePercent,
+            rules.gstPricingMode,
+            rules.freeThresholdEnabled,
+            rules.freeThresholdMinSubtotalPaise,
+            rules.freeThresholdScope,
+            rules.updatedAt,
+          ]
+        );
+        await client.query(`DELETE FROM public.shipping_slab_overrides WHERE rule_id = $1`, ['default']);
+        for (const ov of rules.slabOverrides) {
+          await client.query(
+            `INSERT INTO public.shipping_slab_overrides (
+               rule_id, slab_index, inside_state_price_paise, outside_state_price_paise
+             ) VALUES ($1, $2, $3, $4)`,
+            ['default', ov.slabIndex, ov.insideStatePricePaise, ov.outsideStatePricePaise]
+          );
+        }
+        await client.query('COMMIT');
+        savedSource = 'postgres';
+      } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        if (!isMissingRelationError(err)) {
+          throw err;
+        }
+      } finally {
+        client.release();
+      }
+    }
+
+    // Sync legacy store_settings fields (and store embedded JSON fallback if migration not yet run)
+    if (supabaseAdmin) {
+      const currentSettings = (await fetchStoreSettingsRow(supabaseAdmin, 'admin')) || {};
+      const existingMap = (currentSettings.delivery_state_prices || {}) as Record<string, unknown>;
+      const cleanExisting = extractCleanStatePrices(existingMap);
+      const preservedMeta = extractInternalStatePriceMeta(existingMap);
+      const nextStateMap: Record<string, unknown> = {
+        ...preservedMeta,
+        ...cleanExisting,
+        [rules.primaryState]: rules.isActive ? paiseToRupeeNumber(rules.insideStateRatePaise) : 0,
+        __packagingCharges: {
+          enabled: rules.isActive && rules.packagingEnabled,
+          amount: paiseToRupeeNumber(rules.packagingAmountPaise),
+          label: 'Shipping & Packaging',
+          mode: rules.packagingMode,
+          perOrder: rules.packagingMode === 'flat_per_order',
+        },
+        __shippingGstRule: {
+          mode: 'custom',
+          customRate: rules.gstRatePercent,
+        },
+        __shippingPackagingRules: rules,
+      };
+      const { error } = await supabaseAdmin
+        .from('store_settings')
+        .update({
+          delivery_default_price: rules.isActive ? paiseToRupeeNumber(rules.outsideStateRatePaise) : 0,
+          delivery_state_prices: nextStateMap,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 'default');
+      if (error && savedSource !== 'postgres') {
+        throw error;
+      }
+    }
+
+    cachedShippingPackagingRules = rules;
+    cachedShippingPackagingSource = savedSource;
+    notifyStoreDataChanged('catalog-updated');
+    return { source: savedSource };
+  }
+
+  app.get(
+    '/api/admin/shipping-packaging',
+    requireConsoleAccess('settings_delivery', 'view'),
+    async (_req, res) => {
+      try {
+        res.setHeader('Cache-Control', PRIVATE_ADMIN_CACHE_CONTROL);
+        const { rules, source } = await loadShippingPackagingRulesFromDb();
+        res.json({ ok: true, rules, source });
+      } catch (err) {
+        console.error('Load shipping & packaging rules failed:', err);
+        res.status(500).json({ error: 'Could not load Shipping & Packaging rules.' });
+      }
+    }
+  );
+
+  app.put(
+    '/api/admin/shipping-packaging',
+    requireConsoleAccess('settings_delivery', 'write'),
+    async (req, res) => {
+      try {
+        const payload =
+          req.body && typeof req.body === 'object' && 'rules' in req.body && (req.body as { rules?: unknown }).rules
+            ? (req.body as { rules: unknown }).rules
+            : req.body;
+        const validation = validateShippingPackagingRules(payload);
+        if (!validation.ok) {
+          res.status(400).json({ error: validation.error });
+          return;
+        }
+        const { source } = await saveShippingPackagingRulesToDb(validation.rules);
+        await flushR2CatalogSync();
+        res.json({ ok: true, rules: validation.rules, source });
+      } catch (err) {
+        console.error('Save shipping & packaging rules failed:', err);
+        res.status(500).json({ error: 'Could not save Shipping & Packaging rules.' });
+      }
+    }
+  );
+
+  app.post('/api/shipping/calculate', async (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const destinationState = String(body.destinationState ?? '').trim().slice(0, 80);
+      const totalWeightKg = Number(body.totalWeightKg ?? 0);
+      const cartSubtotalPaise = Math.round(Number(body.cartSubtotalPaise ?? 0));
+      const totalItemsCount =
+        body.totalItemsCount !== undefined ? Math.floor(Number(body.totalItemsCount)) : undefined;
+
+      if (!Number.isFinite(totalWeightKg) || totalWeightKg < 0 || totalWeightKg > 1000) {
+        res.status(400).json({ error: 'totalWeightKg must be between 0 and 1000 kg.' });
+        return;
+      }
+      if (!Number.isFinite(cartSubtotalPaise) || cartSubtotalPaise < 0) {
+        res.status(400).json({ error: 'cartSubtotalPaise must be a non-negative integer.' });
+        return;
+      }
+      if (
+        totalItemsCount !== undefined &&
+        (!Number.isFinite(totalItemsCount) || totalItemsCount < 0 || totalItemsCount > 10000)
+      ) {
+        res.status(400).json({ error: 'totalItemsCount must be a non-negative integer.' });
+        return;
+      }
+
+      const { rules, source } = await loadShippingPackagingRulesFromDb();
+      const result = calculateShippingAndPackaging(rules, {
+        destinationState,
+        totalWeightKg,
+        cartSubtotalPaise,
+        totalItemsCount,
+      });
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true, result, rulesActive: rules.isActive, source });
+    } catch (err) {
+      console.error('Shipping & packaging calculation failed:', err);
+      res.status(500).json({ error: 'Could not calculate Shipping & Packaging.' });
+    }
+  });
+
   function validateGstCategoryInput(
     raw: Record<string, unknown>,
     existingRules: GstCategoryRule[],
@@ -35205,7 +35536,7 @@ export function createApiApp(): express.Express {
           body: 'True Web Push delivered through browser push service. Alerts now work even when minimized or closed.',
           tag: customTag,
           renotify: false,
-          url: '/admin.html#notifications',
+          url: '/admin#notifications',
         },
         targetList
       );
@@ -36236,7 +36567,7 @@ export function createApiApp(): express.Express {
   app.get('/collection.html', (req, res) => {
     const qsIndex = req.originalUrl.indexOf('?');
     const qs = qsIndex >= 0 ? req.originalUrl.slice(qsIndex) : '';
-    res.redirect(301, `/search.html${qs}`);
+    res.redirect(301, `/search${qs}`);
   });
 
   app.get('/account-deletion', (_req, res) => {
@@ -36694,9 +37025,7 @@ const HTML_PAGE_FILE_BY_PATH: Record<string, string> = {
   '/place-order': 'storefront.html',
   '/place-order.html': 'storefront.html',
   '/admin': 'storefront.html',
-
-  // Remaining legacy standalone HTML page (untouched until converted)
-  '/admin.html': 'admin.html',
+  '/admin.html': 'storefront.html',
 };
 
 function resolveHtmlPageFile(reqPath: string): string | undefined {
@@ -36850,7 +37179,11 @@ async function startServer(): Promise<void> {
         const rawHtml = fs.readFileSync(filePath, 'utf8');
         const withSocialUrls = rewriteHtmlSocialUrls(rawHtml, origin);
         let finalHtml = await maybeInjectProductSocialMeta(withSocialUrls, req, origin);
-        if (fileName === 'index.html' && typeof app.locals.injectLiveHomepageHtml === 'function') {
+        if (
+          fileName === 'storefront.html' &&
+          (req.path === '/' || req.path === '/index.html') &&
+          typeof app.locals.injectLiveHomepageHtml === 'function'
+        ) {
           finalHtml = await app.locals.injectLiveHomepageHtml(finalHtml, origin);
         }
         res
@@ -36903,7 +37236,11 @@ async function startServer(): Promise<void> {
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
         const withSocialUrls = rewriteHtmlSocialUrls(transformed, origin);
         let finalHtml = await maybeInjectProductSocialMeta(withSocialUrls, req, origin);
-        if (fileName === 'index.html' && typeof app.locals.injectLiveHomepageHtml === 'function') {
+        if (
+          fileName === 'storefront.html' &&
+          (req.path === '/' || req.path === '/index.html') &&
+          typeof app.locals.injectLiveHomepageHtml === 'function'
+        ) {
           finalHtml = await app.locals.injectLiveHomepageHtml(finalHtml, origin);
         }
         res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(finalHtml);

@@ -1,10 +1,10 @@
 {
-  "id": "/admin.html",
+  "id": "/admin",
   "name": "Neydhal Clothing Admin",
   "short_name": "NC Admin",
   "description": "Inventory, order desk, and live Web Push alert console for Neydhal Clothing.",
-  "start_url": "/admin.html",
-  "scope": "/admin.html",
+  "start_url": "/admin",
+  "scope": "/admin",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#FAF7FC",

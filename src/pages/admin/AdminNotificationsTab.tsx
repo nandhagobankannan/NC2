@@ -28,6 +28,8 @@ interface AdminNotificationsTabProps {
   onEnablePush: () => Promise<void>;
   onDisablePush: () => Promise<void>;
   onUnauthorized: () => void;
+  onOpenOrder?: (orderId: string) => void;
+  onOpenProduct?: (productId: string) => void;
 }
 
 type NotifFilter = 'ALL' | 'order' | 'restock' | 'feed';
@@ -54,6 +56,8 @@ export const AdminNotificationsTab: React.FC<AdminNotificationsTabProps> = ({
   onEnablePush,
   onDisablePush,
   onUnauthorized,
+  onOpenOrder,
+  onOpenProduct,
 }) => {
   const { showToast } = useToast();
   const [filter, setFilter] = useState<NotifFilter>('ALL');
@@ -297,9 +301,11 @@ export const AdminNotificationsTab: React.FC<AdminNotificationsTabProps> = ({
 
   const openTaskInConsole = (notif: AdminNotificationItem) => {
     if (notif.orderId) {
-      window.location.href = `/admin.html?orderId=${encodeURIComponent(notif.orderId)}#orders`;
+      if (onOpenOrder) onOpenOrder(notif.orderId);
+      else window.location.href = `/admin?orderId=${encodeURIComponent(notif.orderId)}#staff-buckets`;
     } else if (notif.productId) {
-      window.location.href = `/admin.html?productId=${encodeURIComponent(notif.productId)}#inventory`;
+      if (onOpenProduct) onOpenProduct(notif.productId);
+      else window.location.href = `/admin?productId=${encodeURIComponent(notif.productId)}#inventory`;
     }
   };
 

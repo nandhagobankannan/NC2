@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { NoticeMarquee } from '../components/NoticeMarquee';
+import { ShippingPackagingSummaryRow } from '../components/ShippingPackagingSummaryRow';
 import { useAuth } from '../context/AuthContext';
 import { useBagWishlist } from '../context/BagWishlistContext';
 import { useStore } from '../context/StoreContext';
 import { useToast } from '../context/ToastContext';
 import { getSizeStock, getUnitPricing, safeImageUrl } from '../lib/api';
+import { parseRupeesToPaise } from '../lib/shippingPackaging';
 import {
   BAG_STORAGE_KEY,
   CUSTOMER_ORDERS_KEY,
@@ -811,14 +813,10 @@ export const PlaceOrderPage: React.FC = () => {
         shippingCharge: srvShip,
         combinedCharge: srvCombined,
         grandTotal: Number(srv.grandTotal ?? optimisticGrandTotal),
-        deliveryLabel:
-          srvPack > 0
-            ? hasSelectedState
-              ? `Shipping & Packaging (${refState}) · Incl. GST`
-              : `Est. Shipping & Packaging (${refState}) · Incl. GST`
-            : hasSelectedState
-              ? `Shipping Charge (${refState}) · Incl. GST`
-              : `Estimated Shipping (${refState}) · Incl. GST`,
+        deliveryLabel: hasSelectedState
+          ? `Shipping & Packaging (${refState}) · Incl. GST`
+          : `Est. Shipping & Packaging (${refState}) · Incl. GST`,
+        refState,
       };
     }
     return {
@@ -827,14 +825,10 @@ export const PlaceOrderPage: React.FC = () => {
       shippingCharge: optimisticDelivery,
       combinedCharge: optimisticCombined,
       grandTotal: optimisticGrandTotal,
-      deliveryLabel:
-        optimisticPackaging > 0
-          ? hasSelectedState
-            ? `Shipping & Packaging (${selectedDeliveryState}) · Incl. GST`
-            : `Est. Shipping & Packaging (${sellerState}) · Incl. GST`
-          : hasSelectedState
-            ? `Shipping Charge (${selectedDeliveryState}) · Incl. GST`
-            : `Estimated Shipping (${sellerState}) · Incl. GST`,
+      deliveryLabel: hasSelectedState
+        ? `Shipping & Packaging (${selectedDeliveryState}) · Incl. GST`
+        : `Est. Shipping & Packaging (${sellerState}) · Incl. GST`,
+      refState: hasSelectedState ? selectedDeliveryState : sellerState,
     };
   }, [
     gstBreakdown,
@@ -2401,11 +2395,9 @@ export const PlaceOrderPage: React.FC = () => {
 
               {hasSelectedState && (
                 <p className="text-xs font-medium text-[#431067] bg-sand/70 border border-stonewarm rounded-lg px-3.5 py-2.5">
-                  {summaryValues.packagingCharge > 0
-                    ? `Shipping & Packaging charge for ${selectedDeliveryState}: ₹${formatInrPlain(summaryValues.combinedCharge)} (inclusive of GST)`
-                    : summaryValues.shippingCharge > 0
-                      ? `Delivery charge calculated for ${selectedDeliveryState}: ₹${formatInrPlain(summaryValues.shippingCharge)} (inclusive of GST)`
-                      : `Delivery charge calculated for ${selectedDeliveryState}: Free (₹0)`}
+                  {summaryValues.combinedCharge > 0
+                    ? `Shipping & Packaging for ${selectedDeliveryState}: ₹${formatInrPlain(summaryValues.combinedCharge)} (inclusive of GST)`
+                    : `Shipping & Packaging for ${selectedDeliveryState}: Free (₹0)`}
                 </p>
               )}
 
@@ -2489,14 +2481,12 @@ export const PlaceOrderPage: React.FC = () => {
                     ₹{formatInrPlain(summaryValues.itemsSubtotal)}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-sm text-stone-700 tabular-nums">
-                  <span>{summaryValues.deliveryLabel}</span>
-                  <span className="font-semibold text-stone-900">
-                    {summaryValues.combinedCharge > 0
-                      ? `₹${formatInrPlain(summaryValues.combinedCharge)}`
-                      : 'Free (₹0)'}
-                  </span>
-                </div>
+                <ShippingPackagingSummaryRow
+                  combinedChargePaise={parseRupeesToPaise(summaryValues.combinedCharge)}
+                  destinationState={summaryValues.refState}
+                  isEstimate={!hasSelectedState}
+                  gstPricingMode="inclusive"
+                />
                 <div className="flex items-center justify-between pt-3 border-t border-stonewarm text-base font-bold text-stone-900 tabular-nums">
                   <div>
                     <span>Final Payable Amount</span>
@@ -2627,22 +2617,19 @@ export const PlaceOrderPage: React.FC = () => {
               <p>
                 <span className="font-semibold text-stone-900">Breakdown:</span> Items ₹
                 {formatInrPlain(confirmedOrder.finalItemsSubtotal)} +{' '}
-                {Number(
-                  confirmedOrder.gstBreakdown?.totals?.packagingInclusive ??
-                    confirmedOrder.gstBreakdown?.shipping?.packagingCharge ??
-                    0
-                ) > 0
-                  ? `Shipping & Packaging (${confirmedOrder.deliveryState}) ₹${formatInrPlain(
-                      Number(
-                        confirmedOrder.gstBreakdown?.totals?.deliveryInclusive ??
-                          confirmedOrder.finalDeliveryCharge
-                      )
-                    )}`
-                  : `Delivery (${confirmedOrder.deliveryState}) ${
-                      confirmedOrder.finalDeliveryCharge > 0
-                        ? `₹${formatInrPlain(confirmedOrder.finalDeliveryCharge)}`
-                        : 'Free (₹0)'
-                    }`}
+                {`Shipping & Packaging (${confirmedOrder.deliveryState}) ${
+                  Number(
+                    confirmedOrder.gstBreakdown?.totals?.deliveryInclusive ??
+                      confirmedOrder.finalDeliveryCharge
+                  ) > 0
+                    ? `₹${formatInrPlain(
+                        Number(
+                          confirmedOrder.gstBreakdown?.totals?.deliveryInclusive ??
+                            confirmedOrder.finalDeliveryCharge
+                        )
+                      )}`
+                    : 'Free (₹0)'
+                }`}
               </p>
               {confirmedOrder.gstBreakdown?.totals && (
                 <p>

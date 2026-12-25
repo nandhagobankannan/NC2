@@ -3,7 +3,7 @@
   "name": "Neydhal Clothing",
   "short_name": "Neydhal",
   "description": "Curated Kanjivaram, Banarasi, Paithani, and Organza sarees and tailored silk blouses with live stock updates and online ordering.",
-  "start_url": "/index.html",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",

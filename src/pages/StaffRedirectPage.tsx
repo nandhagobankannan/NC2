@@ -19,7 +19,7 @@ export const StaffRedirectPage: React.FC = () => {
       .then((res) => res.json())
       .then((data: { authenticated?: boolean }) => {
         if (data && data.authenticated) {
-          window.location.replace('/admin.html?portal=staff');
+          window.location.replace('/admin?portal=staff');
         } else {
           writePortalToken(STAFF_BEARER_KEY, '');
           window.location.replace('/staff-login');
