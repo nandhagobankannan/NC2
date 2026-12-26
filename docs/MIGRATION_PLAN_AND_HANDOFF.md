@@ -71,23 +71,24 @@ All 10 customer, checkout, order, invoice, login, and policy pages converted to 
 - All **8 native React Admin Console tabs** live at `/admin` (`AdminPortalPage.tsx` + `src/pages/admin/*`): Staff Buckets (`AdminStaffBucketsTab`), Inventory (`AdminInventoryTab`), Offer Zone (`AdminOffersTab`), Order Analytics / Customers / GST / Invoice Vault (`AdminAnalyticsTab`), GST Invoice (`AdminManualInvoicesTab`), Settings (`AdminSettingsTab`), Notifications (`AdminNotificationsTab`), and Ledger (`AdminLedgerTab`).
 - **All 22 legacy standalone `.html` files removed** from the repository root (`account-deletion.html`, `admin-login.html`, `admin.html`, `banner.html`, `best-sellers.html`, `category.html`, `customer-login.html`, `index.html`, `my-account.html`, `my-orders.html`, `new-arrivals.html`, `offer-zone.html`, `place-order.html`, `policies.html`, `product.html`, `products.html`, `search.html`, `short.html`, `staff-login.html`, `staff.html`, `tax-invoice.html`, `wishlist.html`). Only `storefront.html` remains as the single React 19 SPA entry point in `vite.config.ts` and `server.ts`. Legacy `.html` URL aliases remain routed to `storefront.html` / React Router for bookmark compatibility.
 - Updated OAuth redirects, Web Push URLs, service worker (`public/admin-alert-sw.js`), and PWA manifests (`public/admin-manifest.webmanifest`, `public/manifest.webmanifest`) to use clean routes (`/admin`, `/`).
+- **Completed cleanup:**
+  - Removed dormant `@supabase/supabase-js` dependency, legacy Vercel files (`api/index.ts`, `vercel.json`), legacy `supabase/` directory, and unused `isVercel` / `VERCEL_*` code.
+  - Renamed `supabaseConfigured` → `dbConfigured` and `supabaseWarning` → `dbWarning` across server and client in lockstep, and renamed `/api/admin/supabase/schema.sql` → `/api/admin/db/schema.sql`.
 - **Still pending after AWS Ubuntu cutover:**
-  - Remove dormant `@supabase/supabase-js` dependency and legacy Vercel files (`api/index.ts`, `vercel.json`) + unused `isVercel` / `VERCEL_*` code.
   - Phase out remaining `sessionStorage` bearer tokens in favor of strict `HttpOnly; SameSite=Lax` cookies.
-  - Tighten `Content-Security-Policy` and rename `supabaseConfigured` response flag → `dbConfigured` across server & client in lockstep.
+  - Tighten `Content-Security-Policy`.
 
 ### Deferred Infrastructure Cutover (On Your AWS Ubuntu 26.04 Server)
-- Provision EC2 (Ubuntu 26.04), install PostgreSQL 18, Node.js 22 LTS, PM2, Nginx, Certbot.
+- Provision EC2 (Ubuntu 26.04), install PostgreSQL 18 (or connect Neon PostgreSQL with `DATABASE_URL` + `DATABASE_SSL=true`), Node.js 22 LTS, PM2, Nginx, Certbot.
 - Keep ports `3000` and `5432` closed publicly (allow only `22` restricted to your IP, `80`, `443`).
 - Copy `deploy/nginx-neydhal.conf` & `deploy/ecosystem.config.cjs`, create `/var/www/neydhal/.env` (`chmod 600`), run `npm run db:migrate`, `npm run db:verify`, and `pm2 save`.
 - Schedule daily account-deletion purge cron (`/api/cron/purge-deleted-accounts`) and nightly encrypted `pg_dump` backup off-box to a private Cloudflare R2 bucket.
-- Keep Supabase read-only for 7 days as rollback safety before cancelling.
 
 ---
 
 ## 4. Known Small Follow-Ups to Remember
-- Check whether `supabase/migrations/` and `supabase/schema.sql` should be archived/deleted only **after** AWS Ubuntu cutover succeeds.
-- In `src/admin-google-sheets.ts`, Google Sheets export still uses `firebase/app` + `firebase-applet-config.json` (independent of PostgreSQL/Supabase — keep as-is unless you want to migrate it later).
+- When connecting to Neon PostgreSQL, set `DATABASE_SSL=true` in `.env` alongside `DATABASE_URL` (`db/pgPool.ts` explicitly sets `ssl: false` otherwise).
+- Legacy Firebase Google Sheets export (`src/admin-google-sheets.ts`, `firebase-applet-config.json`, and `firebase` dependency) has been removed.
 - Always run `npm run db:status` and `npm run db:verify` after any schema change, and never edit an already-applied `.sql` file in `db/migrations/`.
 
 ---

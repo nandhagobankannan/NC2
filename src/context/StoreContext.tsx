@@ -97,7 +97,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setError('Could not load store catalog.');
         return;
       }
-      setDbConfigured(data.supabaseConfigured !== false);
+      setDbConfigured(data.dbConfigured !== false);
       setVersion(Number(data.version) || 0);
       setProducts(Array.isArray(data.products) ? data.products : []);
       setCategories(
@@ -123,7 +123,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setCustomerNotifications(
         Array.isArray(data.customerNotifications) ? data.customerNotifications : []
       );
-      const isAuthoritative = data.supabaseConfigured !== false;
+      const isAuthoritative = data.dbConfigured !== false;
       const incomingFooterRaw =
         data.settings && typeof data.settings === 'object'
           ? data.settings.storeFooterInfo

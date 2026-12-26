@@ -51,7 +51,6 @@ function resolveCliArg(flag: string): string {
 }
 
 const isProduction = process.env.NODE_ENV === 'production';
-const isVercel = Boolean(process.env.VERCEL);
 const cliPort = Number(resolveCliArg('--port'));
 const envPort = Number(process.env.PORT);
 const PORT =
@@ -89,12 +88,6 @@ const ST_AWB_REGEX = /^\d{8,15}$/;
 function resolveSessionSigningSecret(): string {
   const envSecret = process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim();
   if (envSecret) return envSecret;
-  if (isVercel) {
-    console.warn(
-      '[Auth] SESSION_SECRET environment variable is not set on Vercel; using an ephemeral per-instance secret. Set SESSION_SECRET in Vercel Project Settings for persistent admin logins.'
-    );
-    return crypto.randomBytes(32).toString('hex');
-  }
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -1277,21 +1270,21 @@ interface AdminAuthStore {
   resetPasscode: ResetPasscodeRecord | null;
   source?: 'supabase' | 'local';
   supabaseSchemaMissing?: boolean;
-  supabaseWarning?: string;
+  dbWarning?: string;
 }
 
 interface StaffAuthStore {
   staffs: StaffUserRecord[];
   source?: 'supabase' | 'local';
   supabaseSchemaMissing?: boolean;
-  supabaseWarning?: string;
+  dbWarning?: string;
 }
 
 interface CustomerAuthStore {
   customers: CustomerUserRecord[];
   source?: 'supabase' | 'local';
   supabaseSchemaMissing?: boolean;
-  supabaseWarning?: string;
+  dbWarning?: string;
 }
 
 interface RateLimitBucket {
@@ -1430,7 +1423,7 @@ async function readAuthStore(options?: { forceRefresh?: boolean }): Promise<Admi
   if (!supabaseAdmin) {
     const local = readLocalAuthStore();
     if (supabaseInitIssue) {
-      local.supabaseWarning = supabaseInitIssue;
+      local.dbWarning = supabaseInitIssue;
     }
     return local;
   }
@@ -1528,7 +1521,7 @@ async function readAuthStore(options?: { forceRefresh?: boolean }): Promise<Admi
       console.warn(`[Admin Auth] Supabase fallback to local store: ${diag.friendlyMessage}`);
       const local = readLocalAuthStore();
       local.supabaseSchemaMissing = diag.schemaMissing;
-      local.supabaseWarning = diag.friendlyMessage;
+      local.dbWarning = diag.friendlyMessage;
       return local;
     } finally {
       authStoreFetchInFlight = null;
@@ -1618,7 +1611,7 @@ async function readStaffAuthStore(options?: { forceRefresh?: boolean }): Promise
       console.warn(`[Staff Auth] Supabase fallback to local store: ${diag.friendlyMessage}`);
       const local = readLocalStaffAuthStore();
       local.supabaseSchemaMissing = diag.schemaMissing;
-      local.supabaseWarning = diag.friendlyMessage;
+      local.dbWarning = diag.friendlyMessage;
       return local;
     } finally {
       staffStoreFetchInFlight = null;
@@ -1995,7 +1988,7 @@ async function readCustomerAuthStore(options?: { forceRefresh?: boolean }): Prom
       console.warn(`[Customer Auth] Supabase fallback to local store: ${diag.friendlyMessage}`);
       const local = readLocalCustomerAuthStore();
       local.supabaseSchemaMissing = diag.schemaMissing;
-      local.supabaseWarning = diag.friendlyMessage;
+      local.dbWarning = diag.friendlyMessage;
       return local;
     } finally {
       customerStoreFetchInFlight = null;
@@ -13796,21 +13789,21 @@ async function resolveAndCacheYoutubeThumb(
   if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
 
   const now = Date.now();
+  const hdDiskPath = path.join(YT_THUMBS_DIR, `${videoId}.hd.jpg`);
   if (!forceRefresh) {
     const memHit = ytThumbMemCache.get(videoId);
     if (memHit && now - memHit.cachedAt < YT_THUMB_CACHE_TTL_MS) {
       return memHit;
     }
     try {
-      const diskPath = path.join(YT_THUMBS_DIR, `${videoId}.jpg`);
-      if (fs.existsSync(diskPath)) {
-        const stat = fs.statSync(diskPath);
+      if (fs.existsSync(hdDiskPath)) {
+        const stat = fs.statSync(hdDiskPath);
         if (stat.size >= 4000 && now - stat.mtimeMs < YT_THUMB_CACHE_TTL_MS) {
-          const buffer = fs.readFileSync(diskPath);
+          const buffer = fs.readFileSync(hdDiskPath);
           const entry: CachedYoutubeThumb = {
             buffer,
             contentType: 'image/jpeg',
-            etag: `"yt-${videoId}-${sha256Hex(buffer).slice(0, 12)}"`,
+            etag: `"yt-hd-${videoId}-${sha256Hex(buffer).slice(0, 12)}"`,
             cachedAt: stat.mtimeMs,
           };
           setYtThumbMemCache(videoId, entry);
@@ -13827,35 +13820,55 @@ async function resolveAndCacheYoutubeThumb(
 
   const run = (async (): Promise<CachedYoutubeThumb | null> => {
     const base = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}`;
-    const candidates: Array<{ url: string; minW: number; minH: number; minB: number }> = [
-      // True 9:16 portrait HD Shorts thumbnail when 700px+ tall
-      { url: `${base}/oar2.jpg`, minW: 360, minH: 700, minB: 12000 },
-      // Standard 1280x720 HD YouTube thumbnail
-      { url: `${base}/maxresdefault.jpg`, minW: 1000, minH: 560, minB: 15000 },
-      { url: `${base}/hq720.jpg`, minW: 1000, minH: 560, minB: 15000 },
-      // Portrait Shorts fallback (e.g. 405x720 or 360x640)
-      { url: `${base}/oar2.jpg`, minW: 320, minH: 560, minB: 8000 },
-      { url: `${base}/oardefault.jpg`, minW: 320, minH: 560, minB: 8000 },
-      // SD 640x480 fallback
-      { url: `${base}/sddefault.jpg`, minW: 600, minH: 400, minB: 8000 },
-      // 480x360 fallback
-      { url: `${base}/hqdefault.jpg`, minW: 320, minH: 240, minB: 2500 },
+    const candidates: Array<{ url: string; minW: number; minH: number; minB: number; preferPortrait: boolean }> = [
+      // Native portrait Shorts HD frames (often 720x1280 or 1080x1920 when available)
+      { url: `${base}/oar2.jpg`, minW: 360, minH: 640, minB: 10000, preferPortrait: true },
+      { url: `${base}/oardefault.jpg`, minW: 360, minH: 640, minB: 10000, preferPortrait: true },
+      { url: `${base}/oar1.jpg`, minW: 360, minH: 640, minB: 10000, preferPortrait: true },
+      { url: `${base}/oar3.jpg`, minW: 360, minH: 640, minB: 10000, preferPortrait: true },
+      // Standard 1280x720 HD YouTube thumbnails
+      { url: `${base}/maxresdefault.jpg`, minW: 1000, minH: 560, minB: 15000, preferPortrait: false },
+      { url: `${base}/hq720.jpg`, minW: 1000, minH: 560, minB: 15000, preferPortrait: false },
+      { url: `${base}/maxres1.jpg`, minW: 1000, minH: 560, minB: 15000, preferPortrait: false },
+      // Fallbacks when no HD variant exists
+      { url: `${base}/sddefault.jpg`, minW: 600, minH: 400, minB: 8000, preferPortrait: false },
+      { url: `${base}/hqdefault.jpg`, minW: 320, minH: 240, minB: 2500, preferPortrait: false },
     ];
 
-    let chosen: { buffer: Buffer; contentType: string } | null = null;
-    for (const c of candidates) {
-      const hit = await fetchYoutubeThumbCandidate(c.url, c.minW, c.minH, c.minB);
-      if (hit) {
-        chosen = { buffer: hit.buffer, contentType: hit.contentType };
-        break;
-      }
-    }
-    if (!chosen) return null;
+    const results = await Promise.all(
+      candidates.map(async (c) => {
+        const hit = await fetchYoutubeThumbCandidate(c.url, c.minW, c.minH, c.minB);
+        if (!hit) return null;
+        // Effective pixels remaining when rendered with object-cover in a 9:16 Shorts card
+        const cropW = Math.min(hit.width, (hit.height * 9) / 16);
+        const cropH = Math.min(hit.height, (hit.width * 16) / 9);
+        const effectivePixels = cropW * cropH;
+        const isPortrait = hit.height > hit.width;
+        return { hit, effectivePixels, isPortrait, preferPortrait: c.preferPortrait };
+      })
+    );
 
+    const valid = results.filter((r): r is NonNullable<typeof r> => Boolean(r));
+    if (valid.length === 0) return null;
+
+    valid.sort((a, b) => {
+      // Highest effective 9:16 HD resolution first
+      if (Math.abs(b.effectivePixels - a.effectivePixels) > 1000) {
+        return b.effectivePixels - a.effectivePixels;
+      }
+      // Prefer native portrait framing over cropped landscape when resolution ties (e.g. 405x720 vs 1280x720)
+      if (a.isPortrait !== b.isPortrait) {
+        return a.isPortrait ? -1 : 1;
+      }
+      // Prefer higher-detail JPEG (larger file size)
+      return b.hit.buffer.length - a.hit.buffer.length;
+    });
+
+    const chosen = valid[0].hit;
     const entry: CachedYoutubeThumb = {
       buffer: chosen.buffer,
       contentType: chosen.contentType,
-      etag: `"yt-${videoId}-${sha256Hex(chosen.buffer).slice(0, 12)}"`,
+      etag: `"yt-hd-${videoId}-${sha256Hex(chosen.buffer).slice(0, 12)}"`,
       cachedAt: Date.now(),
     };
     setYtThumbMemCache(videoId, entry);
@@ -13864,10 +13877,9 @@ async function resolveAndCacheYoutubeThumb(
       if (!fs.existsSync(YT_THUMBS_DIR)) {
         fs.mkdirSync(YT_THUMBS_DIR, { recursive: true });
       }
-      const diskPath = path.join(YT_THUMBS_DIR, `${videoId}.jpg`);
-      const tmp = `${diskPath}.${process.pid}.tmp`;
+      const tmp = `${hdDiskPath}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, entry.buffer);
-      fs.renameSync(tmp, diskPath);
+      fs.renameSync(tmp, hdDiskPath);
     } catch {
       // ignore read-only fs errors
     }
@@ -15241,7 +15253,7 @@ interface StoredCustomerPushSubscription {
   updatedAt: string;
 }
 
-const CUSTOMER_FALLBACK_DIR = isVercel ? path.resolve('/tmp', 'neydhal-data') : DATA_DIR;
+const CUSTOMER_FALLBACK_DIR = DATA_DIR;
 const CUSTOMER_NOTIFICATIONS_FILE = path.resolve(CUSTOMER_FALLBACK_DIR, 'customer-notifications.json');
 const CUSTOMER_WEB_PUSH_FILE = path.resolve(CUSTOMER_FALLBACK_DIR, 'customer-web-push.json');
 let cachedCustomerNotificationsFallback: CustomerNotificationItem[] = [];
@@ -18275,7 +18287,6 @@ function isStCourierOrderDispatch(dispatchDetails: unknown): boolean {
 }
 
 function readLocalStTrackingMap(): Record<string, StCourierTrackingResult> {
-  if (isVercel) return {};
   try {
     if (!fs.existsSync(ST_TRACKING_STORE_FILE)) return {};
     const parsed = JSON.parse(fs.readFileSync(ST_TRACKING_STORE_FILE, 'utf8'));
@@ -18290,7 +18301,6 @@ function readLocalStTrackingMap(): Record<string, StCourierTrackingResult> {
 
 function writeLocalStTrackingRecord(record: StCourierTrackingResult): void {
   stTrackingMemoryCache.set(record.awb, record);
-  if (isVercel) return;
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -18707,7 +18717,7 @@ export function createApiApp(): express.Express {
       res.status(503).json({
         error: getPgConnectionHint() || 'PostgreSQL database is not configured.',
         code: 'DB_UNAVAILABLE',
-        supabaseConfigured: false,
+        dbConfigured: false,
       });
       return;
     }
@@ -18781,7 +18791,7 @@ export function createApiApp(): express.Express {
   }
 
   interface StoreBootstrapData {
-    supabaseConfigured: true;
+    dbConfigured: true;
     version: number;
     dbFp?: StoreDbFp;
     products: StoreListProduct[];
@@ -19858,7 +19868,7 @@ export function createApiApp(): express.Express {
         | null;
       if (
         !parsed ||
-        parsed.supabaseConfigured !== true ||
+        parsed.dbConfigured !== true ||
         !Array.isArray(parsed.products) ||
         !parsed.categories ||
         !parsed.settings
@@ -19888,7 +19898,7 @@ export function createApiApp(): express.Express {
         ? parsed.notices.map((n) => String(n || '').trim()).filter(Boolean)
         : [];
       const cleanData: StoreBootstrapData = {
-        supabaseConfigured: true,
+        dbConfigured: true,
         version: storeVersion,
         ...(parsed.dbFp ? { dbFp: parsed.dbFp } : {}),
         products: parsed.products,
@@ -20199,7 +20209,7 @@ export function createApiApp(): express.Express {
       lastStoreSupabaseBuiltAt = Date.now();
 
       const dataObj: StoreBootstrapData = {
-        supabaseConfigured: true,
+        dbConfigured: true,
         version: storeVersion,
         dbFp: lastStoreDbFp,
         products: productsWithRestock,
@@ -20392,7 +20402,7 @@ export function createApiApp(): express.Express {
         await enrichOrdersWithProductImages(orderRows.map(mapOrderRowToClient), mappedProductsList)
       );
       const dataObj: AdminBootstrapData = {
-        supabaseConfigured: true,
+        dbConfigured: true,
         r2Configured: isR2Configured(),
         version: adminVersion,
         dbToken: formatAdminDbToken(lastAdminDbFp),
@@ -20620,14 +20630,14 @@ export function createApiApp(): express.Express {
       }
       res.json({
         version: storeVersion,
-        supabaseConfigured: isSupabaseEnabled(),
+        dbConfigured: isSupabaseEnabled(),
       });
     } catch (err) {
       console.warn('[Store Version] Probe failed:', err);
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         version: storeVersion,
-        supabaseConfigured: isSupabaseEnabled(),
+        dbConfigured: isSupabaseEnabled(),
       });
     }
   });
@@ -20683,7 +20693,7 @@ export function createApiApp(): express.Express {
   app.get('/api/store/bootstrap', async (req, res) => {
     if (!supabaseAdmin) {
       res.json({
-        supabaseConfigured: false,
+        dbConfigured: false,
         version: storeVersion,
         gstCategories: DEFAULT_GST_CATEGORIES,
         settings: {
@@ -20693,7 +20703,7 @@ export function createApiApp(): express.Express {
           shippingGstRule: latestKnownShippingGstRule,
           packagingCharges: latestKnownPackagingCharges,
         },
-        ...(supabaseInitIssue ? { supabaseWarning: supabaseInitIssue } : {}),
+        ...(supabaseInitIssue ? { dbWarning: supabaseInitIssue } : {}),
       });
       return;
     }
@@ -20736,9 +20746,9 @@ export function createApiApp(): express.Express {
       const diag = getSupabaseDiagnostic(err);
       console.warn(`[Storefront Bootstrap] Falling back to local catalog: ${diag.friendlyMessage}`);
       res.json({
-        supabaseConfigured: false,
+        dbConfigured: false,
         supabaseSchemaMissing: diag.schemaMissing,
-        supabaseWarning: diag.friendlyMessage,
+        dbWarning: diag.friendlyMessage,
         gstCategories: DEFAULT_GST_CATEGORIES,
         settings: {
           sellerTaxProfile: DEFAULT_SELLER_TAX_PROFILE,
@@ -20756,7 +20766,7 @@ export function createApiApp(): express.Express {
       res.setHeader('Cache-Control', 'no-cache');
       if (storeBootstrapCache?.data?.settings?.storeFooterInfo) {
         res.json({
-          supabaseConfigured: Boolean(supabaseAdmin),
+          dbConfigured: Boolean(supabaseAdmin),
           storeFooterInfo: storeBootstrapCache.data.settings.storeFooterInfo,
           socialLinks: storeBootstrapCache.data.settings.socialLinks || null,
         });
@@ -20764,7 +20774,7 @@ export function createApiApp(): express.Express {
       }
       if (!supabaseAdmin) {
         res.json({
-          supabaseConfigured: false,
+          dbConfigured: false,
           storeFooterInfo: readStoreFooterInfoFallbackFile(),
           socialLinks: sanitizeSocialLinks(readSocialLinksFallbackFile()),
         });
@@ -20772,13 +20782,13 @@ export function createApiApp(): express.Express {
       }
       const entry = await fetchAndBuildStoreBootstrap(false);
       res.json({
-        supabaseConfigured: true,
+        dbConfigured: true,
         storeFooterInfo: entry.data.settings?.storeFooterInfo || readStoreFooterInfoFallbackFile(),
         socialLinks: entry.data.settings?.socialLinks || null,
       });
     } catch {
       res.json({
-        supabaseConfigured: Boolean(supabaseAdmin),
+        dbConfigured: Boolean(supabaseAdmin),
         storeFooterInfo: readStoreFooterInfoFallbackFile(),
         socialLinks: sanitizeSocialLinks(readSocialLinksFallbackFile()),
       });
@@ -20790,7 +20800,7 @@ export function createApiApp(): express.Express {
       res.setHeader('Cache-Control', 'no-cache');
       if (storeBootstrapCache?.data?.settings?.storePolicies) {
         res.json({
-          supabaseConfigured: Boolean(supabaseAdmin),
+          dbConfigured: Boolean(supabaseAdmin),
           storePolicies: storeBootstrapCache.data.settings.storePolicies,
           storeFooterInfo:
             storeBootstrapCache.data.settings.storeFooterInfo || readStoreFooterInfoFallbackFile(),
@@ -20800,7 +20810,7 @@ export function createApiApp(): express.Express {
       }
       if (!supabaseAdmin) {
         res.json({
-          supabaseConfigured: false,
+          dbConfigured: false,
           storePolicies: readStorePoliciesFallbackFile(),
           storeFooterInfo: readStoreFooterInfoFallbackFile(),
           socialLinks: sanitizeSocialLinks(readSocialLinksFallbackFile()),
@@ -20809,14 +20819,14 @@ export function createApiApp(): express.Express {
       }
       const entry = await fetchAndBuildStoreBootstrap(false);
       res.json({
-        supabaseConfigured: true,
+        dbConfigured: true,
         storePolicies: entry.data.settings?.storePolicies || readStorePoliciesFallbackFile(),
         storeFooterInfo: entry.data.settings?.storeFooterInfo || readStoreFooterInfoFallbackFile(),
         socialLinks: entry.data.settings?.socialLinks || null,
       });
     } catch {
       res.json({
-        supabaseConfigured: Boolean(supabaseAdmin),
+        dbConfigured: Boolean(supabaseAdmin),
         storePolicies: readStorePoliciesFallbackFile(),
         storeFooterInfo: readStoreFooterInfoFallbackFile(),
         socialLinks: sanitizeSocialLinks(readSocialLinksFallbackFile()),
@@ -21152,7 +21162,7 @@ export function createApiApp(): express.Express {
 
   app.get('/api/store/products', async (req, res) => {
     if (!supabaseAdmin) {
-      res.json({ supabaseConfigured: false, version: storeVersion, products: [], pagination: { page: 1, limit: 18, total: 0, hasMore: false } });
+      res.json({ dbConfigured: false, version: storeVersion, products: [], pagination: { page: 1, limit: 18, total: 0, hasMore: false } });
       return;
     }
     try {
@@ -21258,7 +21268,7 @@ export function createApiApp(): express.Express {
         );
       });
       const payloadJson = JSON.stringify({
-        supabaseConfigured: true,
+        dbConfigured: true,
         version: storeVersion,
         products,
         pagination: {
@@ -21314,7 +21324,7 @@ export function createApiApp(): express.Express {
           });
           const sliced = filtered.slice(from, to + 1);
           const payloadJson = JSON.stringify({
-            supabaseConfigured: true,
+            dbConfigured: true,
             version: snapshot.version,
             products: sliced,
             pagination: {
@@ -21436,7 +21446,7 @@ export function createApiApp(): express.Express {
         },
         restockLookup
       );
-      const payloadJson = JSON.stringify({ supabaseConfigured: true, version: storeVersion, product });
+      const payloadJson = JSON.stringify({ dbConfigured: true, version: storeVersion, product });
       const etag = `W/"store-prod-${storeVersion}-${norm.id}-${computeShortPayloadHash(payloadJson)}"`;
       if (storeProductDetailCache.size >= 80) {
         const oldestKey = storeProductDetailCache.keys().next().value;
@@ -21469,7 +21479,7 @@ export function createApiApp(): express.Express {
             return;
           }
           const payloadJson = JSON.stringify({
-            supabaseConfigured: true,
+            dbConfigured: true,
             version: snapshot.version,
             product: match,
           });
@@ -24704,9 +24714,9 @@ export function createApiApp(): express.Express {
         googleOAuthConfigured: isGoogleOAuthConfigured(),
         hasResetPasscode: Boolean(envPasscode || store.resetPasscode),
         envPasscodeActive: Boolean(envPasscode),
-        supabaseConfigured: isSupabaseEnabled() && store.source === 'supabase',
+        dbConfigured: isSupabaseEnabled() && store.source === 'supabase',
         supabaseSchemaMissing: Boolean(store.supabaseSchemaMissing),
-        ...(store.supabaseWarning ? { supabaseWarning: store.supabaseWarning } : {}),
+        ...(store.dbWarning ? { dbWarning: store.dbWarning } : {}),
       });
     } catch (err) {
       const diag = getSupabaseDiagnostic(err);
@@ -26051,7 +26061,7 @@ export function createApiApp(): express.Express {
       res.json({
         ok: true,
         staff: sanitizeStaffForClient(staffUser),
-        supabaseConfigured: false,
+        dbConfigured: false,
         orders: [],
         products: [],
       });
@@ -26089,7 +26099,7 @@ export function createApiApp(): express.Express {
       res.json({
         ok: true,
         staff: sanitizeStaffForClient(staffUser),
-        supabaseConfigured: true,
+        dbConfigured: true,
         orders: ((ordersRes.data || []) as Array<Record<string, unknown>>).map(mapOrderRowToClient),
         products: ((productsRes.data || []) as Array<Record<string, unknown>>).map((row) =>
           toStoreListProduct(row)
@@ -29349,13 +29359,12 @@ export function createApiApp(): express.Express {
   });
 
   // =========================================================================
-  // PROTECTED ADMIN STORE & SUPABASE MANAGEMENT ROUTES
+  // PROTECTED ADMIN STORE & DATABASE MANAGEMENT ROUTES
   // =========================================================================
-  app.get('/api/admin/supabase/schema.sql', requireConsoleAccess('settings_system', 'view'), (_req, res) => {
+  app.get('/api/admin/db/schema.sql', requireConsoleAccess('settings_system', 'view'), (_req, res) => {
     const candidates = [
       SCHEMA_SQL_FILE,
       path.resolve(process.cwd(), 'db', 'schema.postgres.sql'),
-      path.resolve(process.cwd(), 'supabase', 'schema.sql'),
     ];
     const resolvedSchema = candidates.find((candidate) => fs.existsSync(candidate));
     if (!resolvedSchema) {
@@ -29376,7 +29385,7 @@ export function createApiApp(): express.Express {
         version: adminVersion,
         storeVersion,
         dbToken: formatAdminDbToken(lastAdminDbFp),
-        supabaseConfigured: isSupabaseEnabled(),
+        dbConfigured: isSupabaseEnabled(),
       });
     } catch (err) {
       console.warn('[Admin Version] Probe failed:', err);
@@ -29385,7 +29394,7 @@ export function createApiApp(): express.Express {
         version: adminVersion,
         storeVersion,
         dbToken: formatAdminDbToken(lastAdminDbFp),
-        supabaseConfigured: isSupabaseEnabled(),
+        dbConfigured: isSupabaseEnabled(),
       });
     }
   });
@@ -29432,7 +29441,7 @@ export function createApiApp(): express.Express {
     if (!supabaseAdmin) {
       res.setHeader('Cache-Control', 'no-store');
       res.json({
-        supabaseConfigured: false,
+        dbConfigured: false,
         version: adminVersion,
         actorRole: actor.role,
         actorId: actor.actorId,
@@ -29450,7 +29459,7 @@ export function createApiApp(): express.Express {
           : actor.role === 'admin' && actor.permissions.staff_permissions.view
             ? { staffPermissions: actor.staffPermissionsConfig }
             : {}),
-        ...(supabaseInitIssue ? { supabaseWarning: supabaseInitIssue } : {}),
+        ...(supabaseInitIssue ? { dbWarning: supabaseInitIssue } : {}),
       });
       return;
     }
@@ -29532,9 +29541,9 @@ export function createApiApp(): express.Express {
       const diag = getSupabaseDiagnostic(err);
       console.warn(`[Admin Bootstrap] Falling back to local store: ${diag.friendlyMessage}`);
       res.json({
-        supabaseConfigured: false,
+        dbConfigured: false,
         supabaseSchemaMissing: diag.schemaMissing,
-        supabaseWarning: diag.friendlyMessage,
+        dbWarning: diag.friendlyMessage,
         actorRole: actor.role,
         actorId: actor.actorId,
         actorUsername: actor.username,
@@ -37168,7 +37177,7 @@ export function createApiApp(): express.Express {
     } catch {
       return html;
     }
-    if (!entry || !entry.data || !entry.data.supabaseConfigured) return html;
+    if (!entry || !entry.data || !entry.data.dbConfigured) return html;
 
     const data = entry.data;
     const siteOrigin = (origin || 'https://www.neydhalclothing.in').replace(/\/+$/, '');
@@ -37423,39 +37432,6 @@ export function createApiApp(): express.Express {
   };
 
   app.locals.injectLiveHomepageHtml = injectLiveHomepageHtml;
-
-  // Vercel Serverless SSR handler for / and /index.html (uses ssr-templates/index.html when present)
-  if (isVercel) {
-    app.get(['/', '/index.html', '/__vercel_ssr/index.html'], async (req, res, next) => {
-      const candidatePaths = [
-        path.resolve(__dirname, 'ssr-templates', 'index.html'),
-        path.resolve(process.cwd(), 'ssr-templates', 'index.html'),
-        path.resolve(__dirname, 'dist', 'index.html'),
-        path.resolve(process.cwd(), 'dist', 'index.html'),
-        path.resolve(__dirname, 'index.html'),
-      ];
-      const templatePath = candidatePaths.find((p) => fs.existsSync(p));
-      if (!templatePath) {
-        next();
-        return;
-      }
-      try {
-        const origin = resolveOriginFromRequest(req) || 'https://www.neydhalclothing.in';
-        const rawHtml = fs.readFileSync(templatePath, 'utf8');
-        const withSocialUrls = rewriteHtmlSocialUrls(rawHtml, origin);
-        const finalHtml = await injectLiveHomepageHtml(withSocialUrls, origin);
-        res
-          .status(200)
-          .set({
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'public, max-age=0, must-revalidate, s-maxage=10, stale-while-revalidate=60',
-          })
-          .end(finalHtml);
-      } catch {
-        next();
-      }
-    });
-  }
 
   return app;
 }
@@ -37786,19 +37762,17 @@ async function startServer(): Promise<void> {
   process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
-if (!isVercel) {
-  process.on('unhandledRejection', (reason) => {
-    console.error('[Process] Unhandled promise rejection:', reason);
-  });
-  process.on('uncaughtException', (err: NodeJS.ErrnoException) => {
-    console.error('[Process] Uncaught exception:', err);
-    if (err?.code === 'EADDRINUSE' || err?.code === 'EACCES') {
-      process.exit(1);
-    }
-  });
-
-  startServer().catch((err) => {
-    console.error('Failed to start server:', err);
+process.on('unhandledRejection', (reason) => {
+  console.error('[Process] Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (err: NodeJS.ErrnoException) => {
+  console.error('[Process] Uncaught exception:', err);
+  if (err?.code === 'EADDRINUSE' || err?.code === 'EACCES') {
     process.exit(1);
-  });
-}
+  }
+});
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

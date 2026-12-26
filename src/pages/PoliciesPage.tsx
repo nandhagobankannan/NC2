@@ -21,7 +21,7 @@ interface PolicyDocuments {
 }
 
 interface PoliciesApiResponse {
-  supabaseConfigured?: boolean;
+  dbConfigured?: boolean;
   storePolicies?: Partial<PolicyDocuments>;
   storeFooterInfo?: unknown;
   socialLinks?: unknown;
@@ -203,7 +203,7 @@ export const PoliciesPage: React.FC = () => {
         }
       }
       if (data.socialLinks && typeof data.socialLinks === 'object') {
-        writeLocalSocialLinks(data.socialLinks, Boolean(data.supabaseConfigured));
+        writeLocalSocialLinks(data.socialLinks, Boolean(data.dbConfigured));
       }
     } catch {
       // Keep default policies when offline

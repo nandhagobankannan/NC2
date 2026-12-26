@@ -8,8 +8,19 @@ import {
   hasAdminPerm,
 } from './adminApi';
 import {
+  DEFAULT_SHIPPING_PACKAGING_RULES,
+  calculateShippingAndPackaging,
+  formatPaiseToInr,
+  paiseToRupeeNumber,
+  toInclusiveRupeeSplit,
+  type ShippingPackagingRules,
+} from '../../lib/shippingPackaging';
+import { createApiShippingRepo, readLocalShippingRules } from '../../lib/shippingPackagingRepo';
+import {
   INDIAN_STATES,
   type AdminConsoleSession,
+  type AdminGstCategory,
+  type AdminProductSummary,
   type AdminSellerTaxProfile,
   type ManualInvoiceLineItem,
   type ManualInvoiceRecord,
@@ -17,8 +28,94 @@ import {
 
 interface AdminManualInvoicesTabProps {
   session: AdminConsoleSession;
+  products: AdminProductSummary[];
+  gstCategories: AdminGstCategory[];
   sellerTaxProfile?: AdminSellerTaxProfile;
   onUnauthorized: () => void;
+}
+
+function resolveProductPricing(
+  product: AdminProductSummary,
+  selectedSize?: string
+): { unitPrice: number; mrp: number; size: string } {
+  const sizes = Array.isArray(product.sizes) ? product.sizes.filter(Boolean) : [];
+  const chosenSize =
+    selectedSize && sizes.includes(selectedSize)
+      ? selectedSize
+      : product.category === 'saree'
+        ? 'Standard'
+        : sizes[0] || '';
+
+  const sizePriceRaw =
+    chosenSize && product.size_prices && Number.isFinite(Number(product.size_prices[chosenSize]))
+      ? Number(product.size_prices[chosenSize])
+      : 0;
+  const basePrice = sizePriceRaw > 0 ? sizePriceRaw : Number(product.price) || 0;
+  const mrpRaw = Number(product.mrp) || 0;
+  const explicitDiscountPrice = Number(product.discount_price) || 0;
+  const discountPct = Number(product.discount_percent) || 0;
+
+  let salePrice = basePrice;
+  if (sizePriceRaw <= 0) {
+    if (explicitDiscountPrice > 0) {
+      salePrice = explicitDiscountPrice;
+    } else if (discountPct > 0 && basePrice > 0) {
+      salePrice = Math.round(basePrice * (1 - Math.min(95, discountPct) / 100));
+    }
+  } else if (discountPct > 0 && mrpRaw <= 0) {
+    salePrice = Math.round(sizePriceRaw * (1 - Math.min(95, discountPct) / 100));
+  }
+
+  const finalMrp = mrpRaw > 0 ? mrpRaw : Math.max(basePrice, salePrice);
+  const finalPrice = salePrice > 0 ? salePrice : finalMrp;
+  return {
+    unitPrice: Math.max(0, finalPrice),
+    mrp: Math.max(0, finalMrp),
+    size: chosenSize,
+  };
+}
+
+function resolveProductTaxRule(
+  product: AdminProductSummary,
+  gstCategories: AdminGstCategory[],
+  unitPrice: number
+): { hsnCode: string; gstRate: number } {
+  const matchedRule =
+    (product.gst_category_id
+      ? gstCategories.find((c) => c.id === product.gst_category_id)
+      : undefined) ||
+    gstCategories.find((c) => c.isDefault) ||
+    undefined;
+
+  const fallbackHsn = product.category === 'blouse' ? '6206' : '5007';
+  const hsnCode = String(matchedRule?.hsn_code || matchedRule?.hsnCode || fallbackHsn).trim() || fallbackHsn;
+
+  if (!matchedRule) {
+    return { hsnCode, gstRate: 5 };
+  }
+
+  const ruleType = matchedRule.rule_type || matchedRule.ruleType || 'fixed';
+  if (ruleType === 'threshold') {
+    const threshold =
+      Number(
+        matchedRule.threshold_amount ??
+          matchedRule.thresholdAmount ??
+          matchedRule.applicablePriceThreshold ??
+          1000
+      ) || 1000;
+    const lowRate = Number(matchedRule.low_rate ?? matchedRule.lowRate ?? 5);
+    const highRate = Number(matchedRule.high_rate ?? matchedRule.highRate ?? 12);
+    return {
+      hsnCode,
+      gstRate: unitPrice <= threshold ? (Number.isFinite(lowRate) ? lowRate : 5) : (Number.isFinite(highRate) ? highRate : 12),
+    };
+  }
+
+  const fixed = Number(matchedRule.fixed_rate ?? matchedRule.fixedRate ?? matchedRule.gstRate ?? 5);
+  return {
+    hsnCode,
+    gstRate: Number.isFinite(fixed) ? fixed : 5,
+  };
 }
 
 type InvoiceSubTab = 'editor' | 'history';
@@ -38,6 +135,7 @@ function emptyItem(): ManualInvoiceLineItem {
     unitPrice: 0,
     mrp: 0,
     gstRate: 5,
+    weightGrams: 0,
   };
 }
 
@@ -51,6 +149,8 @@ function generateSuggestedNumber(docType: 'b2c' | 'b2b' | 'credit_note'): string
 
 export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
   session,
+  products,
+  gstCategories,
   sellerTaxProfile,
   onUnauthorized,
 }) => {
@@ -88,6 +188,72 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
   const [origInvDate, setOrigInvDate] = useState('');
   const [cnReason, setCnReason] = useState('');
   const [items, setItems] = useState<ManualInvoiceLineItem[]>([emptyItem()]);
+  const [openSkuRowIdx, setOpenSkuRowIdx] = useState<number | null>(null);
+  const [shippingRules, setShippingRules] = useState<ShippingPackagingRules>(() => {
+    const cached = readLocalShippingRules();
+    return cached || DEFAULT_SHIPPING_PACKAGING_RULES;
+  });
+  const [autoShipping, setAutoShipping] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    const repo = createApiShippingRepo(session.role, onUnauthorized);
+    void repo
+      .getRules()
+      .then((rules) => {
+        if (active && rules) setShippingRules(rules);
+      })
+      .catch(() => {
+        // Keep cached/default shipping rules if unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [session.role, onUnauthorized]);
+
+  const productBySkuMap = useMemo(() => {
+    const map = new Map<string, AdminProductSummary>();
+    products.forEach((p) => {
+      const code = String(p.sku || '').trim().toUpperCase();
+      if (code) map.set(code, p);
+    });
+    return map;
+  }, [products]);
+
+  const applyProductToRow = (idx: number, product: AdminProductSummary, preferredSize?: string) => {
+    const { unitPrice, mrp, size } = resolveProductPricing(product, preferredSize);
+    const { hsnCode, gstRate } = resolveProductTaxRule(product, gstCategories, unitPrice);
+    const unitWeightGrams = Math.max(0, Math.round(Number(product.weight_grams) || 0));
+    setItems((prev) =>
+      prev.map((it, i) =>
+        i === idx
+          ? {
+              ...it,
+              title: product.title || it.title,
+              sku: String(product.sku || '').trim(),
+              size,
+              hsnCode,
+              unitPrice,
+              mrp,
+              gstRate,
+              weightGrams: unitWeightGrams,
+            }
+          : it
+      )
+    );
+    setOpenSkuRowIdx(null);
+  };
+
+  const getSkuMatches = (query: string) => {
+    const q = query.trim().toLowerCase();
+    const list = products.filter((p) => String(p.sku || '').trim() || String(p.title || '').trim());
+    if (!q) return list.slice(0, 12);
+    return list
+      .filter((p) =>
+        `${p.sku || ''} ${p.title || ''} ${p.subcategory || ''}`.toLowerCase().includes(q)
+      )
+      .slice(0, 15);
+  };
 
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true);
@@ -111,55 +277,163 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
   const sellerState = (sellerTaxProfile?.state || 'Tamil Nadu').trim().toLowerCase();
   const isIntraState = deliveryState.trim().toLowerCase() === sellerState;
 
-  const estimate = useMemo(() => {
-    let taxableTotal = 0;
-    let totalGst = 0;
-    let grandTotal = 0;
-
+  const weightAndItemsMeta = useMemo(() => {
+    let totalWeightGrams = 0;
+    let totalQty = 0;
+    let subtotalRupees = 0;
     items.forEach((it) => {
+      const qty = Math.max(0, Math.round(Number(it.quantity) || 0));
+      const price = Math.max(0, Number(it.unitPrice) || 0);
+      const unitWeight = Math.max(0, Math.round(Number(it.weightGrams) || 0));
+      if (it.title.trim() || it.sku.trim() || price > 0 || unitWeight > 0) {
+        totalQty += qty;
+        totalWeightGrams += unitWeight * qty;
+        subtotalRupees += price * qty;
+      }
+    });
+    return {
+      totalWeightGrams,
+      totalWeightKg: totalWeightGrams / 1000,
+      totalQty,
+      subtotalPaise: Math.round(subtotalRupees * 100),
+    };
+  }, [items]);
+
+  const shippingCalc = useMemo(
+    () =>
+      calculateShippingAndPackaging(shippingRules, {
+        destinationState: deliveryState,
+        totalWeightKg: weightAndItemsMeta.totalWeightKg,
+        cartSubtotalPaise: weightAndItemsMeta.subtotalPaise,
+        totalItemsCount: weightAndItemsMeta.totalQty,
+      }),
+    [shippingRules, deliveryState, weightAndItemsMeta]
+  );
+
+  const computedShippingAmount = useMemo(() => {
+    if (!shippingCalc.rulesActive) return 0;
+    if (pricingMode === 'exclusive') {
+      return paiseToRupeeNumber(shippingCalc.taxableValuePaise);
+    }
+    return toInclusiveRupeeSplit(shippingCalc).combinedCharge;
+  }, [shippingCalc, pricingMode]);
+
+  useEffect(() => {
+    if (!autoShipping || editingId) return;
+    setShippingCharge(String(computedShippingAmount));
+    if (shippingCalc.rulesActive) {
+      setShippingGstRate(String(shippingCalc.gstRatePercent));
+    }
+  }, [autoShipping, editingId, computedShippingAmount, shippingCalc.rulesActive, shippingCalc.gstRatePercent]);
+
+  const estimate = useMemo(() => {
+    interface ItemBreakdownRow {
+      key: string;
+      title: string;
+      sku: string;
+      hsnCode: string;
+      qty: number;
+      unitPrice: number;
+      gstRate: number;
+      taxable: number;
+      gst: number;
+      lineTotal: number;
+    }
+
+    const itemRows: ItemBreakdownRow[] = [];
+    let itemsBaseTotal = 0;
+    let itemsTaxable = 0;
+    let itemsGst = 0;
+    let itemsTotal = 0;
+
+    items.forEach((it, idx) => {
       const qty = Math.max(0, Number(it.quantity) || 0);
       const price = Math.max(0, Number(it.unitPrice) || 0);
       const rate = Math.max(0, Number(it.gstRate) || 0);
       const lineBase = qty * price;
-      if (pricingMode === 'inclusive') {
-        const taxable = rate > 0 ? lineBase / (1 + rate / 100) : lineBase;
-        const gst = lineBase - taxable;
-        taxableTotal += taxable;
-        totalGst += gst;
-        grandTotal += lineBase;
-      } else {
-        const gst = lineBase * (rate / 100);
-        taxableTotal += lineBase;
-        totalGst += gst;
-        grandTotal += lineBase + gst;
+      const taxable = pricingMode === 'inclusive' ? (rate > 0 ? lineBase / (1 + rate / 100) : lineBase) : lineBase;
+      const gst = pricingMode === 'inclusive' ? lineBase - taxable : lineBase * (rate / 100);
+      const lineTotal = pricingMode === 'inclusive' ? lineBase : lineBase + gst;
+
+      if (it.title.trim() || it.sku.trim() || price > 0) {
+        itemRows.push({
+          key: `${idx}-${it.sku || it.title}`,
+          title: it.title.trim() || `Item ${idx + 1}`,
+          sku: it.sku.trim(),
+          hsnCode: it.hsnCode.trim() || '5007',
+          qty,
+          unitPrice: price,
+          gstRate: rate,
+          taxable,
+          gst,
+          lineTotal,
+        });
       }
+
+      itemsBaseTotal += lineBase;
+      itemsTaxable += taxable;
+      itemsGst += gst;
+      itemsTotal += lineTotal;
     });
 
-    const ship = Math.max(0, Number(shippingCharge) || 0);
+    const shipInput = Math.max(0, Number(shippingCharge) || 0);
     const shipRate = Math.max(0, Number(shippingGstRate) || 0);
-    if (ship > 0) {
+    let shipTaxable = 0;
+    let shipGst = 0;
+    let shipTotal = 0;
+    if (shipInput > 0) {
       if (pricingMode === 'inclusive') {
-        const taxable = shipRate > 0 ? ship / (1 + shipRate / 100) : ship;
-        taxableTotal += taxable;
-        totalGst += ship - taxable;
-        grandTotal += ship;
+        shipTaxable = shipRate > 0 ? shipInput / (1 + shipRate / 100) : shipInput;
+        shipGst = shipInput - shipTaxable;
+        shipTotal = shipInput;
       } else {
-        const gst = ship * (shipRate / 100);
-        taxableTotal += ship;
-        totalGst += gst;
-        grandTotal += ship + gst;
+        shipTaxable = shipInput;
+        shipGst = shipInput * (shipRate / 100);
+        shipTotal = shipInput + shipGst;
       }
     }
 
+    // Proportional delivery vs packaging split when auto-shipping matches rule engine
+    let deliveryPart = shipInput;
+    let packagingPart = 0;
+    const usingAutoSplit = autoShipping && shippingCalc.rulesActive && shippingCalc.combinedShippingAndPackagingPaise > 0;
+    if (usingAutoSplit) {
+      const ruleBase = shippingCalc.combinedShippingAndPackagingPaise;
+      const delShare = shippingCalc.deliveryChargePaise / ruleBase;
+      deliveryPart = Number((shipInput * delShare).toFixed(2));
+      packagingPart = Number((shipInput - deliveryPart).toFixed(2));
+    }
+
+    const taxableTotal = itemsTaxable + shipTaxable;
+    const totalGst = itemsGst + shipGst;
+    const rawGrandTotal = itemsTotal + shipTotal;
+    const roundedGrandTotal = Math.round(rawGrandTotal);
+    const roundOff = roundedGrandTotal - rawGrandTotal;
+
     return {
+      itemRows,
+      itemsBaseTotal,
+      itemsTaxable,
+      itemsGst,
+      itemsTotal,
+      shipInput,
+      shipRate,
+      deliveryPart,
+      packagingPart,
+      usingAutoSplit,
+      shipTaxable,
+      shipGst,
+      shipTotal,
       taxableTotal,
       cgst: isIntraState ? totalGst / 2 : 0,
       sgst: isIntraState ? totalGst / 2 : 0,
       igst: isIntraState ? 0 : totalGst,
       totalGst,
-      grandTotal,
+      grandTotal: rawGrandTotal,
+      roundedGrandTotal,
+      roundOff,
     };
-  }, [items, pricingMode, shippingCharge, shippingGstRate, isIntraState]);
+  }, [items, pricingMode, shippingCharge, shippingGstRate, isIntraState, autoShipping, shippingCalc]);
 
   const resetForm = (nextType: 'b2c' | 'b2b' | 'credit_note' = 'b2c') => {
     setEditingId('');
@@ -177,7 +451,8 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
     setDeliveryState(sellerTaxProfile?.state || 'Tamil Nadu');
     setPincode('');
     setShippingCharge('0');
-    setShippingGstRate('5');
+    setShippingGstRate(String(shippingRules.gstRatePercent ?? 5));
+    setAutoShipping(true);
     setNotes('');
     setOrigInvNum('');
     setOrigInvDate('');
@@ -202,13 +477,23 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
     setPincode(rec.pincode || '');
     setShippingCharge(String(rec.shippingCharge || 0));
     setShippingGstRate(String(rec.shippingGstRate ?? 5));
+    setAutoShipping(false);
     setNotes(rec.notes || '');
     setOrigInvNum(rec.creditNoteMeta?.originalInvoiceNumber || '');
     setOrigInvDate(rec.creditNoteMeta?.originalInvoiceDate || '');
     setCnReason(rec.creditNoteMeta?.reason || '');
     setItems(
       Array.isArray(rec.items) && rec.items.length > 0
-        ? rec.items.map((it) => ({ ...it }))
+        ? rec.items.map((it) => {
+            const matched = it.sku
+              ? productBySkuMap.get(String(it.sku).trim().toUpperCase())
+              : undefined;
+            const inferredWeight = Math.max(
+              0,
+              Math.round(Number(it.weightGrams ?? matched?.weight_grams) || 0)
+            );
+            return { ...it, weightGrams: inferredWeight };
+          })
         : [emptyItem()]
     );
     setSubTab('editor');
@@ -587,7 +872,18 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
               </div>
 
               <div className="space-y-3">
-                {items.map((item, idx) => (
+                {items.map((item, idx) => {
+                  const matchedProduct = item.sku.trim()
+                    ? productBySkuMap.get(item.sku.trim().toUpperCase())
+                    : undefined;
+                  const skuMatches = openSkuRowIdx === idx ? getSkuMatches(item.sku) : [];
+                  const availableSizes =
+                    matchedProduct &&
+                    matchedProduct.category !== 'saree' &&
+                    Array.isArray(matchedProduct.sizes)
+                      ? matchedProduct.sizes.filter(Boolean)
+                      : [];
+                  return (
                   <div
                     key={idx}
                     className="bg-ivory border border-stonewarm rounded-xl p-3.5 grid grid-cols-2 sm:grid-cols-12 gap-2.5 text-xs items-end"
@@ -602,14 +898,93 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
                         className="w-full px-2.5 py-1.5 bg-white border border-stonewarm rounded-lg"
                       />
                     </label>
-                    <label className="sm:col-span-2 space-y-1">
+                    <label className="relative sm:col-span-2 space-y-1">
                       <span className="text-[11px] font-medium text-stone-600">SKU</span>
                       <input
                         type="text"
                         value={item.sku}
-                        onChange={(e) => updateItem(idx, { sku: e.target.value })}
-                        className="w-full px-2.5 py-1.5 bg-white border border-stonewarm rounded-lg font-mono"
+                        autoComplete="off"
+                        placeholder="Search SKU…"
+                        onFocus={() => setOpenSkuRowIdx(idx)}
+                        onBlur={() => {
+                          const exact = productBySkuMap.get(item.sku.trim().toUpperCase());
+                          if (exact && item.title.trim() !== exact.title.trim()) {
+                            applyProductToRow(idx, exact, item.size);
+                          }
+                          window.setTimeout(() => {
+                            setOpenSkuRowIdx((cur) => (cur === idx ? null : cur));
+                          }, 120);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            setOpenSkuRowIdx(null);
+                            return;
+                          }
+                          if (e.key === 'Enter') {
+                            const exact = productBySkuMap.get(item.sku.trim().toUpperCase());
+                            const pick = exact || skuMatches[0];
+                            if (pick) {
+                              e.preventDefault();
+                              applyProductToRow(idx, pick, item.size);
+                            }
+                          }
+                        }}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          updateItem(idx, { sku: val });
+                          setOpenSkuRowIdx(idx);
+                          const exact = productBySkuMap.get(val.trim().toUpperCase());
+                          if (exact) {
+                            applyProductToRow(idx, exact, item.size);
+                          }
+                        }}
+                        className="w-full px-2.5 py-1.5 bg-white border border-stonewarm rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-[#431067]/25 focus:border-[#431067]"
                       />
+                      {openSkuRowIdx === idx && (
+                        <div className="absolute left-0 top-full mt-1 z-30 w-[min(90vw,360px)] max-h-64 overflow-y-auto bg-white border border-stonewarm rounded-xl shadow-lg divide-y divide-stonewarm/60">
+                          {skuMatches.length === 0 ? (
+                            <div className="px-3 py-2.5 text-[11px] text-stone-500">
+                              No matching catalog SKU. You can enter details manually.
+                            </div>
+                          ) : (
+                            skuMatches.map((prod) => {
+                              const pricing = resolveProductPricing(prod);
+                              const tax = resolveProductTaxRule(prod, gstCategories, pricing.unitPrice);
+                              return (
+                                <button
+                                  key={prod.id}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    applyProductToRow(idx, prod);
+                                  }}
+                                  className="w-full text-left px-3 py-2 hover:bg-sand/70 transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="font-mono text-[11px] font-bold text-[#431067] truncate">
+                                      {prod.sku}
+                                    </p>
+                                    <p className="text-[11px] text-stone-700 truncate">{prod.title}</p>
+                                    <p className="text-[10px] text-stone-500 tabular-nums">
+                                      HSN {tax.hsnCode} · GST {tax.gstRate}%
+                                    </p>
+                                  </div>
+                                  <div className="text-right shrink-0 tabular-nums">
+                                    <p className="text-[11px] font-semibold text-stone-900">
+                                      ₹{pricing.unitPrice.toLocaleString('en-IN')}
+                                    </p>
+                                    {pricing.mrp > pricing.unitPrice && (
+                                      <p className="text-[10px] text-stone-400 line-through">
+                                        ₹{pricing.mrp.toLocaleString('en-IN')}
+                                      </p>
+                                    )}
+                                  </div>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
                     </label>
                     <label className="sm:col-span-1 space-y-1">
                       <span className="text-[11px] font-medium text-stone-600">HSN</span>
@@ -664,18 +1039,95 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
                         <i className="fa-regular fa-trash-can text-[11px]" aria-hidden="true" />
                       </button>
                     </div>
+                    <div className="col-span-2 sm:col-span-12 flex flex-wrap items-center justify-between gap-2 pt-1.5 mt-0.5 border-t border-stonewarm/50 text-[11px] text-stone-600">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {availableSizes.length > 0 && matchedProduct && (
+                          <>
+                            <span className="font-medium">Size:</span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {availableSizes.map((sz) => {
+                                const active = item.size === sz;
+                                return (
+                                  <button
+                                    key={sz}
+                                    type="button"
+                                    onClick={() => applyProductToRow(idx, matchedProduct, sz)}
+                                    className={`px-2 py-0.5 rounded-md border font-medium transition-colors cursor-pointer ${
+                                      active
+                                        ? 'bg-[#431067] text-white border-[#431067]'
+                                        : 'bg-white text-stone-700 border-stonewarm hover:border-[#431067]'
+                                    }`}
+                                  >
+                                    {sz}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      <label className="inline-flex items-center gap-1.5 ml-auto">
+                        <span className="text-[10px] uppercase tracking-wider font-semibold text-stone-500">
+                          Weight (g) · Admin only
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={100000}
+                          value={item.weightGrams ?? 0}
+                          onChange={(e) =>
+                            updateItem(idx, {
+                              weightGrams: Math.max(0, Math.round(Number(e.target.value) || 0)),
+                            })
+                          }
+                          className="w-20 px-2 py-1 bg-white border border-stonewarm rounded-md text-right font-mono tabular-nums text-[11px] text-stone-800"
+                        />
+                        <span className="text-[10px] text-stone-500 tabular-nums whitespace-nowrap">
+                          × {Math.max(1, Math.round(Number(item.quantity) || 1))} ={' '}
+                          {(
+                            Math.max(0, Math.round(Number(item.weightGrams) || 0)) *
+                            Math.max(1, Math.round(Number(item.quantity) || 1))
+                          ).toLocaleString('en-IN')}{' '}
+                          g
+                        </span>
+                      </label>
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t border-stonewarm/60">
                 <label className="space-y-1">
-                  <span className="font-medium text-stone-700">Shipping Charge (₹)</span>
+                  <span className="flex items-center justify-between gap-2 font-medium text-stone-700">
+                    <span>Shipping Charge (₹)</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAutoShipping(true);
+                        setShippingCharge(String(computedShippingAmount));
+                        if (shippingCalc.rulesActive) {
+                          setShippingGstRate(String(shippingCalc.gstRatePercent));
+                        }
+                      }}
+                      className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                        autoShipping
+                          ? 'bg-[#431067] text-white border-[#431067]'
+                          : 'bg-white text-[#431067] border-[#431067]/30 hover:bg-sand'
+                      }`}
+                      title="Auto-calculate from weight, state, and Shipping & Packaging rules"
+                    >
+                      {autoShipping ? 'Auto' : 'Recalc'}
+                    </button>
+                  </span>
                   <input
                     type="number"
                     min={0}
                     value={shippingCharge}
-                    onChange={(e) => setShippingCharge(e.target.value)}
+                    onChange={(e) => {
+                      setAutoShipping(false);
+                      setShippingCharge(e.target.value);
+                    }}
                     className="w-full px-3 py-2 bg-ivory border border-stonewarm rounded-lg tabular-nums"
                   />
                 </label>
@@ -683,7 +1135,10 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
                   <span className="font-medium text-stone-700">Shipping GST %</span>
                   <select
                     value={shippingGstRate}
-                    onChange={(e) => setShippingGstRate(e.target.value)}
+                    onChange={(e) => {
+                      setAutoShipping(false);
+                      setShippingGstRate(e.target.value);
+                    }}
                     className="w-full px-3 py-2 bg-ivory border border-stonewarm rounded-lg"
                   >
                     <option value="0">0%</option>
@@ -702,6 +1157,58 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
                   />
                 </label>
               </div>
+
+              {/* Admin-only weight & shipping rule breakdown (never printed on customer invoice PDF) */}
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-[11px] text-amber-950 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold uppercase tracking-wider text-[10px] text-amber-900">
+                    Admin Reference Only · Not Shown on Customer Invoice
+                  </span>
+                  <span className="font-mono font-semibold tabular-nums">
+                    Total Weight: {weightAndItemsMeta.totalWeightGrams.toLocaleString('en-IN')} g ({weightAndItemsMeta.totalWeightKg.toFixed(3)} kg)
+                  </span>
+                </div>
+                {shippingCalc.rulesActive ? (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-amber-900/90 tabular-nums">
+                    <span>
+                      Zone:{' '}
+                      <strong>
+                        {shippingCalc.isPrimaryState
+                          ? `Inside ${shippingCalc.primaryState}`
+                          : `Outside (${shippingCalc.destinationState})`}
+                      </strong>
+                    </span>
+                    {shippingCalc.bufferAppliedKg > 0 && (
+                      <span>
+                        Buffer: +{(shippingCalc.bufferAppliedKg * 1000).toFixed(0)} g (Effective{' '}
+                        {shippingCalc.effectiveWeightKg.toFixed(3)} kg)
+                      </span>
+                    )}
+                    <span>
+                      Slabs: <strong>{shippingCalc.slabUnits}</strong> × {shippingCalc.stepWeightKg} kg
+                    </span>
+                    <span>
+                      Delivery: <strong>{formatPaiseToInr(shippingCalc.deliveryChargePaise)}</strong>
+                    </span>
+                    <span>
+                      Packaging: <strong>{formatPaiseToInr(shippingCalc.packagingChargePaise)}</strong>
+                    </span>
+                    {shippingCalc.freeThresholdApplied && (
+                      <span className="text-emerald-800 font-semibold">
+                        Free Shipping Applied (−{formatPaiseToInr(shippingCalc.waivedAmountPaise)})
+                      </span>
+                    )}
+                    <span>
+                      Auto Shipping ({pricingMode}):{' '}
+                      <strong>₹{computedShippingAmount.toLocaleString('en-IN')}</strong>
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-amber-900/80">
+                    Shipping &amp; Packaging rules are currently inactive (auto charge ₹0).
+                  </p>
+                )}
+              </div>
               <label className="block space-y-1 text-xs">
                 <span className="font-medium text-stone-700">Notes / Remarks</span>
                 <textarea
@@ -718,20 +1225,146 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
           {/* Summary Sidebar */}
           <aside className="space-y-4">
             <section className="bg-white border border-stonewarm rounded-2xl p-5 shadow-sm space-y-4 xl:sticky xl:top-36">
-              <div>
+              <div className="space-y-0.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[#431067]">
-                  Estimated Tax Breakdown
+                  Detailed Tax Breakdown
                 </p>
                 <p className="text-[11px] text-stone-500">
                   {isIntraState
                     ? `Intra-State (${deliveryState}) · CGST + SGST`
-                    : `Inter-State (${deliveryState}) · IGST`}
+                    : `Inter-State (${deliveryState}) · IGST`}{' '}
+                  · {pricingMode === 'inclusive' ? 'GST Inclusive' : 'GST Exclusive'}
                 </p>
               </div>
 
-              <div className="space-y-2 text-xs border-y border-stonewarm/70 py-3 tabular-nums">
+              {/* 1. Items Breakdown */}
+              <div className="space-y-2 border-t border-stonewarm/70 pt-3 text-[11px] tabular-nums">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                    Items ({estimate.itemRows.length})
+                  </span>
+                  <span className="text-[10px] font-medium text-stone-500">
+                    Total Qty: {weightAndItemsMeta.totalQty}
+                  </span>
+                </div>
+
+                {estimate.itemRows.length === 0 ? (
+                  <p className="text-stone-400 italic text-[11px]">Add a product or SKU to preview breakdown.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                    {estimate.itemRows.map((row) => (
+                      <div
+                        key={row.key}
+                        className="rounded-lg bg-ivory/80 border border-stonewarm/70 px-2.5 py-2 space-y-1"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-stone-900 truncate">{row.title}</p>
+                            <p className="text-[10px] text-stone-500">
+                              {row.sku ? `${row.sku} · ` : ''}HSN {row.hsnCode} · {row.qty} × ₹
+                              {row.unitPrice.toLocaleString('en-IN')}
+                            </p>
+                          </div>
+                          <span className="font-semibold text-stone-900 shrink-0">
+                            ₹{row.lineTotal.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] text-stone-600 pt-0.5 border-t border-stonewarm/50">
+                          <span>Taxable: ₹{row.taxable.toFixed(2)}</span>
+                          <span>
+                            GST ({row.gstRate}%): ₹{row.gst.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="space-y-1 pt-1.5 border-t border-dashed border-stonewarm">
+                  <div className="flex justify-between text-stone-600">
+                    <span>Items Taxable Value</span>
+                    <span>₹{estimate.itemsTaxable.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-stone-600">
+                    <span>Items GST</span>
+                    <span>₹{estimate.itemsGst.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between font-semibold text-stone-900">
+                    <span>Items Subtotal</span>
+                    <span>₹{estimate.itemsTotal.toFixed(2)}</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* 2. Shipping & Packaging Breakdown */}
+              <div className="space-y-1.5 border-t border-stonewarm/70 pt-3 text-[11px] tabular-nums">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                    Shipping &amp; Packaging
+                  </span>
+                  <span className="text-[10px] font-medium text-stone-500">
+                    {estimate.usingAutoSplit ? 'Auto-calculated' : 'Manual'}
+                  </span>
+                </div>
+
+                {estimate.usingAutoSplit ? (
+                  <>
+                    <div className="flex justify-between text-stone-600">
+                      <span>
+                        Delivery ({shippingCalc.isPrimaryState ? 'Inside' : 'Outside'} · {shippingCalc.slabUnits} slab
+                        {shippingCalc.slabUnits === 1 ? '' : 's'})
+                      </span>
+                      <span>₹{estimate.deliveryPart.toFixed(2)}</span>
+                    </div>
+                    {estimate.packagingPart > 0 && (
+                      <div className="flex justify-between text-stone-600">
+                        <span>
+                          Packaging (
+                          {shippingCalc.packagingMode === 'per_slab'
+                            ? 'per slab'
+                            : shippingCalc.packagingMode === 'per_item'
+                              ? 'per item'
+                              : 'flat'}
+                          )
+                        </span>
+                        <span>₹{estimate.packagingPart.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {shippingCalc.freeThresholdApplied && (
+                      <div className="flex justify-between text-emerald-700 font-medium">
+                        <span>Free Shipping Waiver</span>
+                        <span>−{formatPaiseToInr(shippingCalc.waivedAmountPaise)}</span>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex justify-between text-stone-600">
+                    <span>Shipping &amp; Handling</span>
+                    <span>₹{estimate.shipInput.toFixed(2)}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-between text-stone-600 pt-1 border-t border-dashed border-stonewarm">
+                  <span>Shipping Taxable Value</span>
+                  <span>₹{estimate.shipTaxable.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-stone-600">
+                  <span>Shipping GST ({estimate.shipRate}%)</span>
+                  <span>₹{estimate.shipGst.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between font-semibold text-stone-900">
+                  <span>Shipping &amp; Packaging Total</span>
+                  <span>₹{estimate.shipTotal.toFixed(2)}</span>
+                </div>
+              </div>
+
+              {/* 3. Consolidated Tax Summary */}
+              <div className="space-y-1.5 text-xs border-y border-stonewarm/70 py-3 tabular-nums">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500 mb-1">
+                  Consolidated Tax Summary
+                </p>
                 <div className="flex justify-between">
-                  <span className="text-stone-600">Taxable Value</span>
+                  <span className="text-stone-600">Total Taxable Value</span>
                   <span className="font-semibold text-stone-900">₹{estimate.taxableTotal.toFixed(2)}</span>
                 </div>
                 {isIntraState ? (
@@ -755,12 +1388,25 @@ export const AdminManualInvoicesTab: React.FC<AdminManualInvoicesTabProps> = ({
                   <span>Total GST</span>
                   <span>₹{estimate.totalGst.toFixed(2)}</span>
                 </div>
+                {Math.abs(estimate.roundOff) >= 0.005 && (
+                  <div className="flex justify-between text-[11px] text-stone-500">
+                    <span>Round Off</span>
+                    <span>
+                      {estimate.roundOff >= 0 ? '+' : ''}₹{estimate.roundOff.toFixed(2)}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="flex justify-between items-baseline">
-                <span className="text-sm font-semibold text-stone-800">Grand Total</span>
+                <div>
+                  <span className="text-sm font-semibold text-stone-800 block">Grand Total</span>
+                  <span className="text-[10px] text-stone-500 tabular-nums">
+                    Exact: ₹{estimate.grandTotal.toFixed(2)}
+                  </span>
+                </div>
                 <span className="text-2xl font-bold text-[#431067] tabular-nums">
-                  ₹{Math.round(estimate.grandTotal).toLocaleString('en-IN')}
+                  ₹{estimate.roundedGrandTotal.toLocaleString('en-IN')}
                 </span>
               </div>
 

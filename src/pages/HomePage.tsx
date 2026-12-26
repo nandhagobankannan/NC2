@@ -495,12 +495,12 @@ export const HomePage: React.FC = () => {
               <div className="flex gap-3.5 sm:gap-5 w-max">
                 {shorts.map((short) => {
                   const vid = short.videoId || extractYoutubeVideoId(short.url);
-                  const thumbUrl = vid ? `/api/store/youtube-thumb/${encodeURIComponent(vid)}` : '';
+                  const thumbUrl = vid ? `/api/store/youtube-thumb/${encodeURIComponent(vid)}?v=hd2` : '';
                   return (
                     <Link
                       key={short.id}
                       to={`/short?id=${encodeURIComponent(short.id)}`}
-                      className="group relative shrink-0 w-44 sm:w-52 aspect-[9/16] rounded-2xl overflow-hidden bg-rosewood-dark shadow-sm border border-stonewarm"
+                      className="group relative shrink-0 w-44 sm:w-52 aspect-[9/16] rounded-2xl overflow-hidden bg-transparent shadow-sm border border-stonewarm"
                     >
                       {thumbUrl && (
                         <img
@@ -510,14 +510,13 @@ export const HomePage: React.FC = () => {
                           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                         />
                       )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-transparent" />
                       <span className="absolute inset-0 flex items-center justify-center">
                         <span className="w-11 h-11 rounded-full bg-white/90 text-[#431067] flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform">
                           <i className="fa-solid fa-play text-sm ml-0.5" aria-hidden="true" />
                         </span>
                       </span>
                       <div className="absolute inset-x-0 bottom-0 p-3">
-                        <p className="text-xs sm:text-sm font-semibold text-white line-clamp-2 leading-snug">
+                        <p className="text-xs sm:text-sm font-semibold text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] line-clamp-2 leading-snug">
                           {short.title || 'Watch Reel'}
                         </p>
                       </div>

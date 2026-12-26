@@ -120,7 +120,7 @@ export interface StoreSettings {
 }
 
 export interface StoreBootstrapResponse {
-  supabaseConfigured: boolean;
+  dbConfigured: boolean;
   version: number;
   products: StoreProduct[];
   pagination?: {
@@ -141,7 +141,7 @@ export interface StoreBootstrapResponse {
 }
 
 export interface StoreProductsResponse {
-  supabaseConfigured: boolean;
+  dbConfigured: boolean;
   version: number;
   products: StoreProduct[];
   pagination: {

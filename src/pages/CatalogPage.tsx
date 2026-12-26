@@ -488,7 +488,7 @@ export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
       {/* Banner Campaign Hero */}
       {mode === 'banner' && activeBanner && (
         <section className="w-full lg:max-w-[96%] 2xl:max-w-[94%] mx-auto px-3.5 sm:px-6 lg:px-8 pt-4 sm:pt-6">
-          <div className="rounded-2xl overflow-hidden relative bg-rosewood-dark shadow-md aspect-[16/7] max-h-80">
+          <div className="rounded-2xl overflow-hidden relative bg-transparent shadow-md aspect-[16/7] max-h-80">
             {safeImageUrl(activeBanner.imageUrl) && (
               <img
                 src={safeImageUrl(activeBanner.imageUrl)}
@@ -496,8 +496,7 @@ export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
                 className="w-full h-full object-cover"
               />
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#1B072C]/85 via-[#1B072C]/30 to-transparent" />
-            <div className="absolute inset-x-0 bottom-0 p-5 sm:p-8 text-white">
+            <div className="absolute inset-x-0 bottom-0 p-5 sm:p-8 text-white drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]">
               <span className="text-[11px] font-bold uppercase tracking-[0.16em] text-gold-soft">
                 {activeBanner.eyebrow || meta.eyebrow}
               </span>

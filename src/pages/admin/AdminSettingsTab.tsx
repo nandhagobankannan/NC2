@@ -2284,7 +2284,7 @@ export const AdminSettingsTab: React.FC<AdminSettingsTabProps> = ({
             </p>
             <div className="pt-2 flex flex-wrap gap-2">
               <a
-                href="/api/admin/supabase/schema.sql"
+                href="/api/admin/db/schema.sql"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 font-semibold text-[#431067] bg-sand border border-[#431067]/25 rounded-lg"

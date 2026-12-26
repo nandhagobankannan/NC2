@@ -10,6 +10,10 @@ interface YTPlayerInstance {
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   getCurrentTime: () => number;
   getDuration: () => number;
+  getPlaybackQuality?: () => string;
+  getAvailableQualityLevels?: () => string[];
+  setPlaybackQuality?: (suggestedQuality: string) => void;
+  setPlaybackQualityRange?: (minQuality: string, maxQuality: string) => void;
   destroy: () => void;
 }
 
@@ -24,6 +28,7 @@ interface YTNamespace {
       events?: {
         onReady?: (event: { target: YTPlayerInstance }) => void;
         onStateChange?: (event: { data: number; target: YTPlayerInstance }) => void;
+        onPlaybackQualityChange?: (event: { data: string; target: YTPlayerInstance }) => void;
       };
     }
   ) => YTPlayerInstance;
@@ -144,6 +149,20 @@ export const ShortReelPlayer: React.FC<ShortReelPlayerProps> = ({ videoId, title
     innerTarget.className = 'w-full h-full';
     mountNode.appendChild(innerTarget);
 
+    let qualityNudgeCount = 0;
+    const requestHdQuality = (target: YTPlayerInstance) => {
+      try {
+        const levels = target.getAvailableQualityLevels?.() || [];
+        const preferred =
+          ['highres', 'hd2160', 'hd1440', 'hd1080', 'hd720'].find((q) => levels.includes(q)) ||
+          'hd1080';
+        target.setPlaybackQualityRange?.('hd720', preferred);
+        target.setPlaybackQuality?.(preferred);
+      } catch {
+        // Ignore if YouTube blocks quality hints on this client
+      }
+    };
+
     loadYouTubeIframeApi()
       .then((YT) => {
         if (cancelled) return;
@@ -163,6 +182,7 @@ export const ShortReelPlayer: React.FC<ShortReelPlayerProps> = ({ videoId, title
             playsinline: 1,
             loop: 1,
             playlist: videoId,
+            vq: 'hd1080',
             enablejsapi: 1,
             origin: window.location.origin,
           },
@@ -178,6 +198,7 @@ export const ShortReelPlayer: React.FC<ShortReelPlayerProps> = ({ videoId, title
                   'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture'
                 );
               }
+              requestHdQuality(ev.target);
               ev.target.mute();
               ev.target.playVideo();
               const dur = Number(ev.target.getDuration()) || 0;
@@ -191,14 +212,26 @@ export const ShortReelPlayer: React.FC<ShortReelPlayerProps> = ({ videoId, title
               if (ev.data === states.ENDED) {
                 ev.target.seekTo(0, true);
                 ev.target.playVideo();
+                requestHdQuality(ev.target);
                 setCurrentTime(0);
                 setIsPlaying(true);
-              } else if (ev.data === states.PLAYING) {
-                setIsPlaying(true);
-                const dur = Number(ev.target.getDuration()) || 0;
-                if (dur > 0) setDuration(dur);
+              } else if (ev.data === states.BUFFERING || ev.data === states.PLAYING) {
+                requestHdQuality(ev.target);
+                if (ev.data === states.PLAYING) {
+                  setIsPlaying(true);
+                  const dur = Number(ev.target.getDuration()) || 0;
+                  if (dur > 0) setDuration(dur);
+                }
               } else if (ev.data === states.PAUSED) {
                 setIsPlaying(false);
+              }
+            },
+            onPlaybackQualityChange: (ev) => {
+              if (cancelled || qualityNudgeCount >= 2) return;
+              const hdLevels = new Set(['highres', 'hd2160', 'hd1440', 'hd1080', 'hd720']);
+              if (!hdLevels.has(ev.data)) {
+                qualityNudgeCount += 1;
+                requestHdQuality(ev.target);
               }
             },
           },
@@ -350,7 +383,7 @@ export const ShortReelPlayer: React.FC<ShortReelPlayerProps> = ({ videoId, title
         >
           <iframe
             title={title || 'Neydhal Styling Short'}
-            src={`https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&mute=1&loop=1&playlist=${encodeURIComponent(videoId)}&controls=0&modestbranding=1&rel=0&playsinline=1&iv_load_policy=3&disablekb=1&fs=0`}
+            src={`https://www.youtube.com/embed/${encodeURIComponent(videoId)}?autoplay=1&mute=1&loop=1&playlist=${encodeURIComponent(videoId)}&controls=0&modestbranding=1&rel=0&playsinline=1&iv_load_policy=3&disablekb=1&fs=0&vq=hd1080`}
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             className="absolute inset-0 w-full h-full border-0"
           />

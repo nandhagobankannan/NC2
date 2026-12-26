@@ -19,7 +19,7 @@ import {
 import type { StoreFooterInfo, StoreSocialLinks } from '../types/store';
 
 interface FooterInfoApiResponse {
-  supabaseConfigured?: boolean;
+  dbConfigured?: boolean;
   storeFooterInfo?: unknown;
   socialLinks?: unknown;
 }
@@ -98,7 +98,7 @@ export const Footer: React.FC = () => {
       const data = (await resp.json().catch(() => null)) as FooterInfoApiResponse | null;
       if (!data || typeof data !== 'object') return;
 
-      const authoritative = Boolean(data.supabaseConfigured);
+      const authoritative = Boolean(data.dbConfigured);
       if (data.storeFooterInfo && typeof data.storeFooterInfo === 'object') {
         const normalized = normalizeFooterInfo(data.storeFooterInfo);
         if (authoritative || hasAnyFooterInfo(normalized)) {

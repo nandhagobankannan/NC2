@@ -555,6 +555,8 @@ export const AdminPortalPage: React.FC = () => {
         {activeTab === 'manual-invoices' && (
           <AdminManualInvoicesTab
             session={session}
+            products={products}
+            gstCategories={gstCategories}
             sellerTaxProfile={settings.sellerTaxProfile}
             onUnauthorized={handleUnauthorized}
           />

@@ -42,10 +42,6 @@ export default defineConfig(() => {
           handler(html: string): string {
             const rawOrigin =
               process.env.APP_URL ||
-              (process.env.VERCEL_PROJECT_PRODUCTION_URL
-                ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-                : '') ||
-              (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '') ||
               'https://www.neydhalclothing.in';
             const siteOrigin = String(rawOrigin || '')
               .trim()

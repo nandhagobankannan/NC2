@@ -417,8 +417,8 @@ export interface AdminStoreSettings {
 }
 
 export interface AdminBootstrapResponse {
-  supabaseConfigured?: boolean;
-  supabaseWarning?: string;
+  dbConfigured?: boolean;
+  dbWarning?: string;
   version?: number;
   orders?: AdminOrderSummary[];
   products?: AdminProductSummary[];
@@ -461,6 +461,8 @@ export interface ManualInvoiceLineItem {
   unitPrice: number;
   mrp?: number;
   gstRate: number;
+  /** Admin-only reference weight in grams (never printed on customer invoices). */
+  weightGrams?: number;
 }
 
 export interface ManualInvoiceRecord {

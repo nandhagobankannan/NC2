@@ -2489,7 +2489,7 @@
           setAndRenderFooterInfo(data.storeFooterInfo);
         }
         if (data && data.socialLinks && typeof data.socialLinks === 'object') {
-          setAndRenderFooterSocialLinks(data.socialLinks, Boolean(data.supabaseConfigured));
+          setAndRenderFooterSocialLinks(data.socialLinks, Boolean(data.dbConfigured));
         } else {
           renderFooterSocialLinks(null, true);
         }

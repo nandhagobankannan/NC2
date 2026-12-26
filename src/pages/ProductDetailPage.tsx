@@ -17,7 +17,7 @@ import {
 import type { StoreProduct } from '../types/store';
 
 interface ProductDetailApiResponse {
-  supabaseConfigured: boolean;
+  dbConfigured: boolean;
   version: number;
   product: StoreProduct;
 }
