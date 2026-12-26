@@ -13675,6 +13675,7 @@ interface StoreHomeBanner {
   ctaLabel: string;
   imageUrl: string;
   mobileImageUrl?: string;
+  linkUrl?: string;
   productIds: string[];
   createdAt: string;
 }
@@ -13985,6 +13986,23 @@ function sanitizeBannerImageUrl(raw: unknown): string {
   return '';
 }
 
+function sanitizeBannerLinkUrl(raw: unknown): string {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed.slice(0, 500);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString().slice(0, 500);
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 function sanitizeHomeBanners(raw: unknown): StoreHomeBanner[] {
   if (!Array.isArray(raw)) return [];
   const seenIds = new Set<string>();
@@ -13994,7 +14012,7 @@ function sanitizeHomeBanners(raw: unknown): StoreHomeBanner[] {
     const rec = entry as Record<string, unknown>;
     const imageUrl = sanitizeBannerImageUrl(rec.imageUrl ?? rec.image_url);
     const mobileImageUrl = sanitizeBannerImageUrl(rec.mobileImageUrl ?? rec.mobile_image_url);
-    if (!imageUrl) return;
+    if (!imageUrl && !mobileImageUrl) return;
     let id = String(rec.id || `banner-${idx + 1}`).trim().replace(/[^a-zA-Z0-9_-]/g, '');
     if (!id) id = `banner-${idx + 1}`;
     if (seenIds.has(id)) id = `${id}-${idx + 1}`;
@@ -14003,6 +14021,7 @@ function sanitizeHomeBanners(raw: unknown): StoreHomeBanner[] {
     const title = String(rec.title || '').trim().slice(0, 120);
     const subtitle = String(rec.subtitle || '').trim().slice(0, 180);
     const ctaLabel = String(rec.ctaLabel ?? rec.cta_label ?? '').trim().slice(0, 40);
+    const linkUrl = sanitizeBannerLinkUrl(rec.linkUrl ?? rec.link_url);
     const rawProductIds = Array.isArray(rec.productIds) ? rec.productIds : [];
     const seenPids = new Set<string>();
     const productIds: string[] = [];
@@ -14020,8 +14039,9 @@ function sanitizeHomeBanners(raw: unknown): StoreHomeBanner[] {
       title,
       subtitle,
       ctaLabel,
-      imageUrl,
+      imageUrl: imageUrl || mobileImageUrl,
       ...(mobileImageUrl ? { mobileImageUrl } : {}),
+      ...(linkUrl ? { linkUrl } : {}),
       productIds: productIds.slice(0, 80),
       createdAt,
     });
@@ -34173,9 +34193,13 @@ export function createApiApp(): express.Express {
       if (error) throw error;
 
       if (nextHomeBanners !== null) {
-        const nextBannerImgs = new Set(nextHomeBanners.map((b) => String(b.imageUrl || '').trim()).filter(Boolean));
+        const nextBannerImgs = new Set(
+          nextHomeBanners
+            .flatMap((b) => [String(b.imageUrl || '').trim(), String(b.mobileImageUrl || '').trim()])
+            .filter(Boolean)
+        );
         const removedBannerImgs = prevHomeBanners
-          .map((b) => String(b.imageUrl || '').trim())
+          .flatMap((b) => [String(b.imageUrl || '').trim(), String(b.mobileImageUrl || '').trim()])
           .filter((u) => u && !nextBannerImgs.has(u));
         if (removedBannerImgs.length > 0) {
           await deleteR2MediaUrlsIfUnused(removedBannerImgs).catch(() => {});
@@ -36315,6 +36339,16 @@ export function createApiApp(): express.Express {
           res.status(400).json({ error: 'Unsupported image format. Use JPEG, PNG, WebP, AVIF, or GIF.' });
           return;
         }
+        const isValidImageHeader =
+          (fmt.ext === 'jpg' && buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) ||
+          (fmt.ext === 'png' && buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) ||
+          (fmt.ext === 'gif' && buffer.length >= 6 && (buffer.subarray(0, 6).toString('ascii') === 'GIF87a' || buffer.subarray(0, 6).toString('ascii') === 'GIF89a')) ||
+          (fmt.ext === 'webp' && buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') ||
+          (fmt.ext === 'avif' && buffer.length >= 12 && buffer.subarray(4, 8).toString('ascii') === 'ftyp');
+        if (!isValidImageHeader) {
+          res.status(400).json({ error: 'Uploaded file contents do not match the declared image format.' });
+          return;
+        }
         const rawScope = String(req.get('x-r2-scope') || '').trim();
         const scope =
           rawScope === 'category'
@@ -36921,7 +36955,13 @@ export function createApiApp(): express.Express {
         .map((banner, idx) => {
           const dSrc = toCardDisplayImageUrl(resolvePublicSsrImageUrl(banner.imageUrl, siteOrigin));
           const mSrc = toCardDisplayImageUrl(resolvePublicSsrImageUrl(banner.mobileImageUrl, siteOrigin)) || dSrc;
-          const safeHref = escapeHtmlAttrValue(`banner.html?id=${encodeURIComponent(banner.id)}`);
+          const targetHref =
+            banner.productIds && banner.productIds.length === 1
+              ? `/product?id=${encodeURIComponent(banner.productIds[0])}`
+              : banner.productIds && banner.productIds.length > 1
+                ? `/banner?id=${encodeURIComponent(banner.id)}`
+                : sanitizeBannerLinkUrl(banner.linkUrl) || `/banner?id=${encodeURIComponent(banner.id)}`;
+          const safeHref = escapeHtmlAttrValue(targetHref);
           const safeTitle = escapeHtmlAttrValue(banner.title || banner.eyebrow || `Banner ${idx + 1}`);
           const safeEyebrow = escapeHtmlAttrValue(banner.eyebrow || '');
           const safeSubtitle = escapeHtmlAttrValue(banner.subtitle || '');

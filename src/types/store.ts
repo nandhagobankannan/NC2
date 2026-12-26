@@ -70,6 +70,7 @@ export interface StoreHomeBanner {
   ctaLabel: string;
   imageUrl: string;
   mobileImageUrl?: string;
+  linkUrl?: string;
   productIds: string[];
   createdAt: string;
 }

@@ -89,6 +89,7 @@ export default function App() {
 
                     {/* Styling Shorts */}
                     <Route path="/short" element={<ShortsPage />} />
+                    <Route path="/shorts" element={<ShortsPage />} />
                     <Route path="/short.html" element={<ShortsPage />} />
 
                     {/* Product Detail */}

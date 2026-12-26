@@ -74,6 +74,165 @@ function emptyProductForm(defaultSub = ''): ProductFormState {
   };
 }
 
+function formatMoney2(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return safe.toLocaleString('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function resolveDefaultGstCategory(
+  gstCategories: AdminGstCategory[],
+  selectedId: string | null | undefined,
+  productCategory: 'saree' | 'blouse'
+): AdminGstCategory | null {
+  if (selectedId) {
+    const exact = gstCategories.find((g) => g.id === selectedId);
+    if (exact) return exact;
+  }
+  const byType = gstCategories.find((g) =>
+    productCategory === 'saree'
+      ? /saree/i.test(g.name || '') || g.id === 'gst-saree-5'
+      : /blouse|apparel/i.test(g.name || '') || g.id === 'gst-apparel-threshold'
+  );
+  return byType || gstCategories.find((g) => g.isDefault) || gstCategories[0] || null;
+}
+
+function getGstRateForSellingPrice(
+  sellingPriceInclGst: number,
+  gstCategory: AdminGstCategory | null
+): number {
+  if (!gstCategory) return 5;
+  const ruleType = gstCategory.rule_type || gstCategory.ruleType || 'fixed';
+  if (ruleType === 'threshold') {
+    const threshold = Number(
+      gstCategory.threshold_amount ??
+        gstCategory.thresholdAmount ??
+        gstCategory.applicablePriceThreshold ??
+        2500
+    );
+    const lowRate = Number(gstCategory.low_rate ?? gstCategory.lowRate ?? gstCategory.gstRate ?? 5);
+    const highRate = Number(gstCategory.high_rate ?? gstCategory.highRate ?? 18);
+    const safeLow = Number.isFinite(lowRate) && lowRate >= 0 ? lowRate : 5;
+    const safeHigh = Number.isFinite(highRate) && highRate >= 0 ? highRate : safeLow;
+    if (Number.isFinite(threshold) && threshold > 0 && sellingPriceInclGst > threshold) {
+      return safeHigh;
+    }
+    return safeLow;
+  }
+  const fixed = Number(gstCategory.fixed_rate ?? gstCategory.fixedRate ?? gstCategory.gstRate ?? 5);
+  return Number.isFinite(fixed) && fixed >= 0 ? fixed : 5;
+}
+
+interface ProfitItcBreakdown {
+  gstRate: number;
+  hsnCode: string;
+  effectiveSellingPrice: number;
+  taxableSale: number;
+  outputGst: number;
+  costInput: number;
+  costExclGst: number;
+  inputGstItc: number;
+  costCashPaid: number;
+  netGstPayable: number;
+  itcCarryForward: number;
+  profitWithoutItc: number;
+  marginWithoutItcPct: number;
+  profitWithItc: number;
+  marginWithItcPct: number;
+}
+
+function computeProfitItcBreakdown(
+  effectiveSellingPrice: number,
+  costInput: number,
+  costGstMode: 'inclusive' | 'exclusive',
+  gstCategory: AdminGstCategory | null
+): ProfitItcBreakdown {
+  const gstRate = getGstRateForSellingPrice(effectiveSellingPrice, gstCategory);
+  const tau = gstRate / 100;
+  const hsnCode = String(gstCategory?.hsn_code || gstCategory?.hsnCode || '').trim();
+
+  const taxableSale = effectiveSellingPrice > 0 ? effectiveSellingPrice / (1 + tau) : 0;
+  const outputGst = Math.max(0, effectiveSellingPrice - taxableSale);
+
+  const costExclGst =
+    costGstMode === 'exclusive' ? costInput : costInput / (1 + tau);
+  const inputGstItc =
+    costGstMode === 'exclusive' ? costInput * tau : Math.max(0, costInput - costExclGst);
+  const costCashPaid = costExclGst + inputGstItc;
+
+  const netGstDiff = outputGst - inputGstItc;
+  const netGstPayable = Math.max(0, netGstDiff);
+  const itcCarryForward = Math.max(0, -netGstDiff);
+
+  const profitWithoutItc = taxableSale - costCashPaid;
+  const profitWithItc = taxableSale - costExclGst;
+
+  const marginWithoutItcPct =
+    effectiveSellingPrice > 0 ? (profitWithoutItc / effectiveSellingPrice) * 100 : 0;
+  const marginWithItcPct =
+    effectiveSellingPrice > 0 ? (profitWithItc / effectiveSellingPrice) * 100 : 0;
+
+  return {
+    gstRate,
+    hsnCode,
+    effectiveSellingPrice,
+    taxableSale,
+    outputGst,
+    costInput,
+    costExclGst,
+    inputGstItc,
+    costCashPaid,
+    netGstPayable,
+    itcCarryForward,
+    profitWithoutItc,
+    marginWithoutItcPct,
+    profitWithItc,
+    marginWithItcPct,
+  };
+}
+
+function solveSellingPriceForTargetMargin(
+  costBasis: number,
+  targetMarginPct: number,
+  gstCategory: AdminGstCategory | null
+): { price: number; gstRate: number } | null {
+  if (!Number.isFinite(costBasis) || costBasis <= 0) return null;
+  if (!Number.isFinite(targetMarginPct) || targetMarginPct < 0) return null;
+  const m = targetMarginPct / 100;
+
+  const ruleType = gstCategory?.rule_type || gstCategory?.ruleType || 'fixed';
+  if (ruleType === 'threshold' && gstCategory) {
+    const threshold = Number(
+      gstCategory.threshold_amount ??
+        gstCategory.thresholdAmount ??
+        gstCategory.applicablePriceThreshold ??
+        2500
+    );
+    const lowRate = Number(gstCategory.low_rate ?? gstCategory.lowRate ?? gstCategory.gstRate ?? 5);
+    const highRate = Number(gstCategory.high_rate ?? gstCategory.highRate ?? 18);
+
+    const lowDenom = 1 / (1 + lowRate / 100) - m;
+    if (lowDenom > 0) {
+      const lowPrice = Math.ceil(costBasis / lowDenom);
+      if (lowPrice <= threshold) {
+        return { price: lowPrice, gstRate: lowRate };
+      }
+    }
+
+    const highDenom = 1 / (1 + highRate / 100) - m;
+    if (highDenom <= 0) return null;
+    const highPrice = Math.ceil(costBasis / highDenom);
+    return { price: Math.max(highPrice, Math.floor(threshold) + 1), gstRate: highRate };
+  }
+
+  const fixedRate = getGstRateForSellingPrice(0, gstCategory);
+  const denom = 1 / (1 + fixedRate / 100) - m;
+  if (denom <= 0) return null;
+  return { price: Math.ceil(costBasis / denom), gstRate: fixedRate };
+}
+
 export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
   session,
   products,
@@ -98,6 +257,7 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
   const [form, setForm] = useState<ProductFormState>(() => emptyProductForm());
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const [targetMarginPct, setTargetMarginPct] = useState('25');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Categories manager
@@ -643,6 +803,38 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                         </span>
                       )}
                     </div>
+                    {prod.cost_price && Number(prod.cost_price) > 0 && (() => {
+                      const effPrice = disc && disc > 0 && disc < price ? disc : price;
+                      const gCat = resolveDefaultGstCategory(
+                        gstCategories,
+                        prod.gst_category_id,
+                        prod.category === 'blouse' ? 'blouse' : 'saree'
+                      );
+                      const stats = computeProfitItcBreakdown(
+                        effPrice,
+                        Number(prod.cost_price),
+                        prod.cost_gst_mode === 'exclusive' ? 'exclusive' : 'inclusive',
+                        gCat
+                      );
+                      return (
+                        <div className="mt-1 rounded-lg bg-ivory border border-stonewarm/70 px-2 py-1 text-[10px] leading-snug space-y-0.5 tabular-nums">
+                          <div className="flex flex-wrap items-center justify-between gap-x-2 text-stone-600">
+                            <span>Cost ₹{formatMoney2(stats.costInput)}</span>
+                            <span className="text-[#431067] font-semibold">
+                              ITC ₹{formatMoney2(stats.inputGstItc)} ({stats.gstRate}%)
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-x-2">
+                            <span className={stats.profitWithoutItc >= 0 ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold'}>
+                              In hand: ₹{formatMoney2(stats.profitWithoutItc)}
+                            </span>
+                            <span className={stats.profitWithItc >= 0 ? 'text-[#431067] font-bold' : 'text-rose-700 font-bold'}>
+                              With ITC: ₹{formatMoney2(stats.profitWithItc)}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -947,10 +1139,233 @@ export const AdminInventoryTab: React.FC<AdminInventoryTabProps> = ({
                   step="0.01"
                   value={form.cost_price}
                   onChange={(e) => setForm({ ...form, cost_price: e.target.value })}
+                  placeholder="Purchase cost"
                   className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg tabular-nums"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">Cost Price GST Mode</label>
+                <select
+                  value={form.cost_gst_mode}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      cost_gst_mode: e.target.value === 'exclusive' ? 'exclusive' : 'inclusive',
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
+                >
+                  <option value="inclusive">GST Included (Inclusive)</option>
+                  <option value="exclusive">GST Extra (Exclusive)</option>
+                </select>
+              </div>
             </div>
+
+            {/* Live GST, ITC, Profit & Reverse Margin Calculator */}
+            {Number(form.cost_price) > 0 && (() => {
+              const priceNum = Math.max(0, Number(form.price) || 0);
+              const discNum = Math.max(0, Number(form.discount_price) || 0);
+              const effectivePrice = discNum > 0 && (priceNum <= 0 || discNum < priceNum) ? discNum : priceNum;
+              const costNum = Math.max(0, Number(form.cost_price) || 0);
+              const gCat = resolveDefaultGstCategory(
+                gstCategories,
+                form.gst_category_id,
+                form.category
+              );
+              const stats = computeProfitItcBreakdown(
+                effectivePrice,
+                costNum,
+                form.cost_gst_mode,
+                gCat
+              );
+              const parsedMargin = Number(targetMarginPct);
+              const validMargin =
+                targetMarginPct.trim() !== '' && Number.isFinite(parsedMargin) && parsedMargin >= 0;
+              const suggestedWithItc = validMargin
+                ? solveSellingPriceForTargetMargin(stats.costExclGst, parsedMargin, gCat)
+                : null;
+              const suggestedNoItc = validMargin
+                ? solveSellingPriceForTargetMargin(stats.costCashPaid, parsedMargin, gCat)
+                : null;
+
+              const applySuggestedPrice = (suggestedPrice: number, label: string) => {
+                setForm((prev) => ({
+                  ...prev,
+                  price: String(suggestedPrice),
+                  discount_price: '',
+                }));
+                showToast(`Set selling price to ₹${suggestedPrice} (${label}).`, 'success');
+              };
+
+              return (
+                <div className="rounded-xl border border-[#431067]/25 bg-[#F9F5FC] p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <i className="fa-solid fa-calculator text-xs text-[#431067]" aria-hidden="true" />
+                      <h3 className="text-xs font-bold text-[#431067] uppercase tracking-wider">
+                        GST, ITC &amp; Profit Calculator
+                      </h3>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold tabular-nums">
+                      <span className="px-2 py-0.5 rounded bg-white border border-stonewarm text-stone-700">
+                        GST {stats.gstRate}%{stats.hsnCode ? ` · HSN ${stats.hsnCode}` : ''}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-white border border-stonewarm text-stone-700">
+                        Sale: ₹{formatMoney2(stats.effectiveSellingPrice)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 text-xs tabular-nums">
+                    <div className="bg-white border border-stonewarm rounded-lg p-2.5 space-y-0.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-stone-500">
+                        Output GST (Sale)
+                      </p>
+                      <p className="text-sm font-bold text-stone-900">₹{formatMoney2(stats.outputGst)}</p>
+                      <p className="text-[10px] text-stone-500">
+                        Taxable: ₹{formatMoney2(stats.taxableSale)}
+                      </p>
+                    </div>
+
+                    <div className="bg-white border border-stonewarm rounded-lg p-2.5 space-y-0.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-stone-500">
+                        ITC to File / Claim
+                      </p>
+                      <p className="text-sm font-bold text-[#431067]">₹{formatMoney2(stats.inputGstItc)}</p>
+                      <p className="text-[10px] text-stone-500">
+                        Paid: ₹{formatMoney2(stats.costCashPaid)} · Base: ₹{formatMoney2(stats.costExclGst)}
+                      </p>
+                    </div>
+
+                    <div
+                      className={`border rounded-lg p-2.5 space-y-0.5 ${
+                        stats.profitWithoutItc >= 0
+                          ? 'bg-emerald-50/70 border-emerald-200'
+                          : 'bg-rose-50/70 border-rose-200'
+                      }`}
+                    >
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-stone-600">
+                        Profit in Hand (No ITC)
+                      </p>
+                      <p
+                        className={`text-sm font-bold ${
+                          stats.profitWithoutItc >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                        }`}
+                      >
+                        ₹{formatMoney2(stats.profitWithoutItc)}
+                      </p>
+                      <p className="text-[10px] text-stone-600">
+                        {effectivePrice > 0 ? `${stats.marginWithoutItcPct.toFixed(1)}% of sale price` : 'Enter selling price'}
+                      </p>
+                    </div>
+
+                    <div
+                      className={`border rounded-lg p-2.5 space-y-0.5 ${
+                        stats.profitWithItc >= 0
+                          ? 'bg-white border-[#431067]/35'
+                          : 'bg-rose-50/70 border-rose-200'
+                      }`}
+                    >
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#431067]">
+                        Profit After ITC Claim
+                      </p>
+                      <p
+                        className={`text-sm font-bold ${
+                          stats.profitWithItc >= 0 ? 'text-[#431067]' : 'text-rose-800'
+                        }`}
+                      >
+                        ₹{formatMoney2(stats.profitWithItc)}
+                      </p>
+                      <p className="text-[10px] text-stone-600">
+                        {effectivePrice > 0 ? `${stats.marginWithItcPct.toFixed(1)}% of sale price` : 'Enter selling price'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-stone-600 tabular-nums">
+                    {stats.itcCarryForward > 0.005 ? (
+                      <>
+                        Net GST Payable: <strong>₹0.00</strong> · Excess ITC Carry-Forward:{' '}
+                        <strong className="text-[#431067]">₹{formatMoney2(stats.itcCarryForward)}</strong>
+                      </>
+                    ) : (
+                      <>
+                        Net GST Payable after claiming ITC:{' '}
+                        <strong className="text-stone-900">₹{formatMoney2(stats.netGstPayable)}</strong>{' '}
+                        <span className="text-stone-500">
+                          (Output ₹{formatMoney2(stats.outputGst)} − ITC ₹{formatMoney2(stats.inputGstItc)})
+                        </span>
+                      </>
+                    )}
+                  </p>
+
+                  {/* Target Profit Margin -> Suggested Selling Price */}
+                  <div className="pt-2.5 border-t border-[#431067]/15 grid grid-cols-1 md:grid-cols-3 gap-2.5 items-end">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700 mb-1">
+                        Target Profit Margin (% of sale)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="94"
+                        step="0.5"
+                        value={targetMarginPct}
+                        onChange={(e) => setTargetMarginPct(e.target.value)}
+                        placeholder="e.g. 25"
+                        className="w-full px-3 py-1.5 text-sm bg-white border border-stonewarm rounded-lg tabular-nums"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 bg-white border border-stonewarm rounded-lg px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-[#431067]">
+                          Sell Price (With ITC)
+                        </p>
+                        <p className="text-sm font-bold text-stone-900 tabular-nums">
+                          {suggestedWithItc ? `₹${formatInrPlain(suggestedWithItc.price)}` : 'Margin too high'}
+                        </p>
+                        {suggestedWithItc && (
+                          <p className="text-[9px] text-stone-500">at {suggestedWithItc.gstRate}% GST incl.</p>
+                        )}
+                      </div>
+                      {suggestedWithItc && (
+                        <button
+                          type="button"
+                          onClick={() => applySuggestedPrice(suggestedWithItc.price, `${parsedMargin}% with ITC`)}
+                          className="shrink-0 px-2.5 py-1 text-[11px] font-semibold text-white bg-[#431067] hover:bg-[#2F094B] rounded-md cursor-pointer"
+                        >
+                          Use
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 bg-white border border-emerald-200 rounded-lg px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-emerald-800">
+                          Sell Price (In Hand, No ITC)
+                        </p>
+                        <p className="text-sm font-bold text-stone-900 tabular-nums">
+                          {suggestedNoItc ? `₹${formatInrPlain(suggestedNoItc.price)}` : 'Margin too high'}
+                        </p>
+                        {suggestedNoItc && (
+                          <p className="text-[9px] text-stone-500">at {suggestedNoItc.gstRate}% GST incl.</p>
+                        )}
+                      </div>
+                      {suggestedNoItc && (
+                        <button
+                          type="button"
+                          onClick={() => applySuggestedPrice(suggestedNoItc.price, `${parsedMargin}% in hand`)}
+                          className="shrink-0 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md cursor-pointer"
+                        >
+                          Use
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             <div>
               <label className="block text-xs font-semibold text-stone-700 mb-1">Description</label>

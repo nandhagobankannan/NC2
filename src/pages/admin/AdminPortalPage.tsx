@@ -494,15 +494,6 @@ export const AdminPortalPage: React.FC = () => {
                 >
                   <i className={`${tab.icon} text-xs`} aria-hidden="true" />
                   <span>{tab.label}</span>
-                  {tab.migrated && (
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                        selected ? 'bg-gold-soft text-[#2F094B]' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      }`}
-                    >
-                      React
-                    </span>
-                  )}
                 </button>
               );
             })}
@@ -579,6 +570,7 @@ export const AdminPortalPage: React.FC = () => {
             notices={notices}
             couriers={couriers}
             gstCategories={gstCategories}
+            products={products}
             onRefresh={loadBootstrap}
             onUnauthorized={handleUnauthorized}
             onOpenShippingPackaging={

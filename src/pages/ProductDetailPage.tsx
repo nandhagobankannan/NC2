@@ -27,6 +27,9 @@ export const ProductDetailPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const idOrSku = (params.idOrSku || searchParams.get('id') || searchParams.get('sku') || '').trim();
   const requestedSize = (searchParams.get('size') || '').trim();
+  const cameFromShorts = searchParams.get('from') === 'shorts';
+  const shortIdParam = (searchParams.get('shortId') || '').trim();
+  const shortsBackHref = shortIdParam ? `/short?id=${encodeURIComponent(shortIdParam)}` : '/short';
 
   const { visibleProducts, settings, getProductByIdOrSku } = useStore();
   const { bag, addToBag, updateBagQty, openBag, isWishlisted, toggleWishlist } = useBagWishlist();
@@ -137,9 +140,22 @@ export const ProductDetailPage: React.FC = () => {
             This item may have been updated or removed from the catalog. Explore our current collections below.
           </p>
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {cameFromShorts && (
+              <Link
+                to={shortsBackHref}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#431067] hover:bg-[#2F094B] rounded-lg transition-colors"
+              >
+                <i className="fa-solid fa-arrow-left text-xs" aria-hidden="true" />
+                Back to Shorts
+              </Link>
+            )}
             <Link
               to="/category"
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#431067] hover:bg-[#2F094B] rounded-lg transition-colors"
+              className={
+                cameFromShorts
+                  ? 'inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-[#431067] bg-sand hover:bg-stonewarm/70 border border-[#431067]/25 rounded-lg transition-colors'
+                  : 'inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#431067] hover:bg-[#2F094B] rounded-lg transition-colors'
+              }
             >
               Browse Categories
             </Link>
@@ -212,19 +228,30 @@ export const ProductDetailPage: React.FC = () => {
               Home
             </Link>
             <i className="fa-solid fa-chevron-right text-[9px] text-gold" aria-hidden="true" />
-            <Link
-              to={`/products?type=${encodeURIComponent(product.category)}`}
-              className="hover:text-[#431067] font-medium transition-colors capitalize"
-            >
-              {product.category}s
-            </Link>
-            <i className="fa-solid fa-chevron-right text-[9px] text-gold" aria-hidden="true" />
-            <Link
-              to={`/products?type=${encodeURIComponent(product.category)}&category=${encodeURIComponent(product.subcategory)}`}
-              className="hover:text-[#431067] font-medium transition-colors"
-            >
-              {product.subcategory}
-            </Link>
+            {cameFromShorts ? (
+              <Link
+                to={shortsBackHref}
+                className="hover:text-[#431067] font-medium transition-colors"
+              >
+                Styling Shorts
+              </Link>
+            ) : (
+              <>
+                <Link
+                  to={`/products?type=${encodeURIComponent(product.category)}`}
+                  className="hover:text-[#431067] font-medium transition-colors capitalize"
+                >
+                  {product.category}s
+                </Link>
+                <i className="fa-solid fa-chevron-right text-[9px] text-gold" aria-hidden="true" />
+                <Link
+                  to={`/products?type=${encodeURIComponent(product.category)}&category=${encodeURIComponent(product.subcategory)}`}
+                  className="hover:text-[#431067] font-medium transition-colors"
+                >
+                  {product.subcategory}
+                </Link>
+              </>
+            )}
             <i className="fa-solid fa-chevron-right text-[9px] text-gold" aria-hidden="true" />
             <span className="text-[#431067] font-semibold truncate max-w-[220px] sm:max-w-md">
               {product.title}
@@ -232,11 +259,15 @@ export const ProductDetailPage: React.FC = () => {
           </nav>
 
           <Link
-            to="/search"
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-[#431067] bg-white hover:bg-sand border border-stonewarm rounded-lg shadow-sm transition-colors whitespace-nowrap shrink-0"
+            to={cameFromShorts ? shortsBackHref : '/search'}
+            className={
+              cameFromShorts
+                ? 'inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#431067] hover:bg-[#2F094B] border border-[#431067] rounded-lg shadow-sm transition-colors whitespace-nowrap shrink-0'
+                : 'inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-[#431067] bg-white hover:bg-sand border border-stonewarm rounded-lg shadow-sm transition-colors whitespace-nowrap shrink-0'
+            }
           >
             <i className="fa-solid fa-arrow-left text-[11px]" aria-hidden="true" />
-            <span>Back</span>
+            <span>{cameFromShorts ? 'Back to Shorts' : 'Back'}</span>
           </Link>
         </div>
       </section>

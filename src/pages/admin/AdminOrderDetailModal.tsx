@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { safeExternalUrl } from '../../lib/api';
 import {
   formatAdminTimestamp,
   formatInrPlain,
@@ -158,8 +159,8 @@ export const AdminOrderDetailModal: React.FC<AdminOrderDetailModalProps> = ({
     ? `https://wa.me/${phoneDigits.length === 10 ? `91${phoneDigits}` : phoneDigits}`
     : '';
   const invHref = order.adminInvoiceToken
-    ? `/tax-invoice?orderId=${encodeURIComponent(order.id)}&token=${encodeURIComponent(order.adminInvoiceToken)}`
-    : `/tax-invoice?orderId=${encodeURIComponent(order.id)}`;
+    ? `/tax-invoice?orderId=${encodeURIComponent(order.id)}&ct=${encodeURIComponent(order.adminInvoiceToken)}&from=admin`
+    : `/tax-invoice?orderId=${encodeURIComponent(order.id)}&from=admin`;
 
   const isPaid = Boolean(order.paymentStatus === 'Paid' || order.paidAt);
   const isRefunded = order.paymentStatus === 'Refunded' || order.orderStatus === 'Refunded';
@@ -458,14 +459,29 @@ export const AdminOrderDetailModal: React.FC<AdminOrderDetailModalProps> = ({
                           AWB: {order.dispatchDetails.awbNumber}
                         </p>
                       )}
+                      {order.dispatchDetails.supportPhone && (
+                        <p className="text-stone-600">
+                          Phone: {order.dispatchDetails.supportPhone}
+                        </p>
+                      )}
+                      {order.dispatchDetails.supportEmail && (
+                        <p className="text-stone-600 break-all">
+                          Email: {order.dispatchDetails.supportEmail}
+                        </p>
+                      )}
+                      {order.dispatchDetails.address && (
+                        <p className="text-stone-600">
+                          {order.dispatchDetails.address}
+                        </p>
+                      )}
                       {order.dispatchedAt && (
                         <p className="text-stone-500">
                           {formatAdminTimestamp(order.dispatchedAt)}
                         </p>
                       )}
-                      {order.dispatchDetails.trackingLink && (
+                      {safeExternalUrl(order.dispatchDetails.trackingLink) && (
                         <a
-                          href={order.dispatchDetails.trackingLink}
+                          href={safeExternalUrl(order.dispatchDetails.trackingLink)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 text-[#431067] font-semibold hover:underline"

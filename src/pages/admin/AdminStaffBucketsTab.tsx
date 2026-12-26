@@ -10,11 +10,15 @@ import {
   hasAdminPerm,
   type OrderStageKey,
 } from './adminApi';
-import type {
-  AdminConsoleSession,
-  AdminCourier,
-  AdminOrderSummary,
-  StaffBucketMember,
+import {
+  getCourierEmail,
+  getCourierPhone,
+  getCourierTrackingUrl,
+  resolveCourierTrackingLink,
+  type AdminConsoleSession,
+  type AdminCourier,
+  type AdminOrderSummary,
+  type StaffBucketMember,
 } from './adminTypes';
 import { AdminOrderDetailModal } from './AdminOrderDetailModal';
 
@@ -104,6 +108,9 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
   const [dispatchCourierName, setDispatchCourierName] = useState('');
   const [dispatchAwb, setDispatchAwb] = useState('');
   const [dispatchTrackingLink, setDispatchTrackingLink] = useState('');
+  const [dispatchSupportPhone, setDispatchSupportPhone] = useState('');
+  const [dispatchSupportEmail, setDispatchSupportEmail] = useState('');
+  const [dispatchAddress, setDispatchAddress] = useState('');
 
   const [markPaidOrder, setMarkPaidOrder] = useState<AdminOrderSummary | null>(null);
   const [markPaidMode, setMarkPaidMode] = useState('UPI / Razorpay');
@@ -416,6 +423,10 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
       showToast('Select or enter a courier partner name.', 'error');
       return;
     }
+    const resolvedTrackingLink = resolveCourierTrackingLink(
+      dispatchTrackingLink || getCourierTrackingUrl(selectedCourier),
+      awbNumber
+    ).trim();
     const nowIso = new Date().toISOString();
     await patchOrder(
       dispatchOrder,
@@ -431,9 +442,10 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
           courierCode: selectedCourier?.courierCode || (/st\s*courier/i.test(courierName) ? 'ST_COURIER' : 'PORTAL_LINK'),
           trackingMode: selectedCourier?.trackingMode || (/st\s*courier/i.test(courierName) ? 'ST_COURIER' : 'PORTAL_LINK'),
           awbNumber,
-          trackingLink: (dispatchTrackingLink || selectedCourier?.trackingUrl || selectedCourier?.tracking_url || '').trim(),
-          supportPhone: selectedCourier?.supportPhone || selectedCourier?.support_phone || '',
-          supportEmail: selectedCourier?.supportEmail || selectedCourier?.support_email || '',
+          trackingLink: resolvedTrackingLink,
+          supportPhone: (dispatchSupportPhone || getCourierPhone(selectedCourier)).trim(),
+          supportEmail: (dispatchSupportEmail || getCourierEmail(selectedCourier)).trim(),
+          address: (dispatchAddress || String(selectedCourier?.address || '')).trim(),
           dispatchedAt: nowIso,
         },
       },
@@ -541,15 +553,42 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
 
   const openDispatchForOrder = (order: AdminOrderSummary) => {
     setDispatchOrder(order);
-    setDispatchCourierId(order.dispatchDetails?.courierId || couriers[0]?.id || '');
-    setDispatchCourierName(order.dispatchDetails?.courierName || couriers[0]?.name || '');
-    setDispatchAwb(order.dispatchDetails?.awbNumber || '');
-    setDispatchTrackingLink(
-      order.dispatchDetails?.trackingLink ||
-        couriers[0]?.trackingUrl ||
-        couriers[0]?.tracking_url ||
-        ''
-    );
+    const existing = order.dispatchDetails;
+    const matchedCourier =
+      couriers.find((c) => existing?.courierId && c.id === existing.courierId) ||
+      couriers.find(
+        (c) =>
+          existing?.courierName &&
+          c.name.trim().toLowerCase() === existing.courierName.trim().toLowerCase()
+      ) ||
+      null;
+
+    if (existing?.courierName) {
+      setDispatchCourierId(matchedCourier?.id || '');
+      setDispatchCourierName(existing.courierName || matchedCourier?.name || '');
+      setDispatchAwb(existing.awbNumber || '');
+      setDispatchTrackingLink(existing.trackingLink || getCourierTrackingUrl(matchedCourier));
+      setDispatchSupportPhone(existing.supportPhone || getCourierPhone(matchedCourier));
+      setDispatchSupportEmail(existing.supportEmail || getCourierEmail(matchedCourier));
+      setDispatchAddress(existing.address || String(matchedCourier?.address || '').trim());
+    } else if (couriers.length > 0) {
+      const first = couriers[0];
+      setDispatchCourierId(first.id);
+      setDispatchCourierName(first.name);
+      setDispatchAwb('');
+      setDispatchTrackingLink(getCourierTrackingUrl(first));
+      setDispatchSupportPhone(getCourierPhone(first));
+      setDispatchSupportEmail(getCourierEmail(first));
+      setDispatchAddress(String(first.address || '').trim());
+    } else {
+      setDispatchCourierId('');
+      setDispatchCourierName('');
+      setDispatchAwb('');
+      setDispatchTrackingLink('');
+      setDispatchSupportPhone('');
+      setDispatchSupportEmail('');
+      setDispatchAddress('');
+    }
   };
 
   const openCancelForOrder = (order: AdminOrderSummary) => {
@@ -806,8 +845,8 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
             const isBusy = busyOrderId === order.id;
             const phone = order.customerPhoneWa || order.customerPhone || '';
             const invHref = order.adminInvoiceToken
-              ? `/tax-invoice?orderId=${encodeURIComponent(order.id)}&token=${encodeURIComponent(order.adminInvoiceToken)}`
-              : `/tax-invoice?orderId=${encodeURIComponent(order.id)}`;
+              ? `/tax-invoice?orderId=${encodeURIComponent(order.id)}&ct=${encodeURIComponent(order.adminInvoiceToken)}&from=admin`
+              : `/tax-invoice?orderId=${encodeURIComponent(order.id)}&from=admin`;
             const isDispatched = stage === 'Dispatched';
             const showThermalBtn = stage === 'PackedReady' || stage === 'Dispatched';
 
@@ -1177,17 +1216,22 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
         <div className="fixed inset-0 z-[60] bg-black/50 flex items-center justify-center p-4">
           <form
             onSubmit={handleConfirmDispatch}
-            className="bg-white border border-stonewarm rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4"
+            className="bg-white border border-stonewarm rounded-2xl shadow-xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5 space-y-3.5"
           >
-            <h2 className="font-display text-xl font-semibold text-stone-900">
-              Dispatch Order
-            </h2>
-            <p className="text-xs text-stone-600">
-              Order <strong>{dispatchOrder.orderNumber || dispatchOrder.id}</strong> · {dispatchOrder.customerName}
-            </p>
-            {couriers.length > 0 && (
+            <div>
+              <h2 className="font-display text-xl font-semibold text-stone-900">
+                Dispatch Order
+              </h2>
+              <p className="text-xs text-stone-600 mt-0.5">
+                Order <strong>{dispatchOrder.orderNumber || dispatchOrder.id}</strong> · {dispatchOrder.customerName}
+              </p>
+            </div>
+
+            {couriers.length > 0 ? (
               <div>
-                <label className="block text-xs font-semibold text-stone-700 mb-1">Courier Partner</label>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Courier Partner
+                </label>
                 <select
                   value={dispatchCourierId}
                   onChange={(e) => {
@@ -1196,51 +1240,136 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                     const c = couriers.find((x) => x.id === id);
                     if (c) {
                       setDispatchCourierName(c.name);
-                      setDispatchTrackingLink(c.trackingUrl || c.tracking_url || '');
+                      setDispatchTrackingLink(getCourierTrackingUrl(c));
+                      setDispatchSupportPhone(getCourierPhone(c));
+                      setDispatchSupportEmail(getCourierEmail(c));
+                      setDispatchAddress(String(c.address || '').trim());
+                    } else {
+                      setDispatchCourierName('');
+                      setDispatchTrackingLink('');
+                      setDispatchSupportPhone('');
+                      setDispatchSupportEmail('');
+                      setDispatchAddress('');
                     }
                   }}
                   className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
                 >
-                  <option value="">Custom courier…</option>
+                  <option value="">Enter manually (Custom courier…)</option>
                   {couriers.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.name}
                     </option>
                   ))}
                 </select>
+                {dispatchCourierId ? (
+                  <p className="mt-1 text-[11px] text-emerald-700">
+                    <i className="fa-solid fa-circle-check mr-1" aria-hidden="true" />
+                    Autofilled from Courier Partners. You can adjust any field below if needed.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-amber-700">
+                    <i className="fa-solid fa-pen-to-square mr-1" aria-hidden="true" />
+                    Enter courier details manually for this dispatch.
+                  </p>
+                )}
               </div>
+            ) : (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                No saved courier partners found. Enter the courier details manually below (or add partners under Settings → Delivery &amp; Tax).
+              </p>
             )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Courier Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={dispatchCourierName}
+                  onChange={(e) => setDispatchCourierName(e.target.value)}
+                  placeholder="e.g. ST Courier"
+                  className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  AWB / Tracking Number
+                </label>
+                <input
+                  type="text"
+                  value={dispatchAwb}
+                  onChange={(e) => setDispatchAwb(e.target.value)}
+                  placeholder="e.g. 7X124587851"
+                  className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg font-mono"
+                />
+              </div>
+            </div>
+
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Courier Name *</label>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Tracking URL (Optional)
+              </label>
               <input
                 type="text"
-                required
-                value={dispatchCourierName}
-                onChange={(e) => setDispatchCourierName(e.target.value)}
-                placeholder="e.g. ST Courier"
-                className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">AWB / Tracking Number</label>
-              <input
-                type="text"
-                value={dispatchAwb}
-                onChange={(e) => setDispatchAwb(e.target.value)}
-                placeholder="e.g. 7X124587851"
-                className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">Tracking URL (Optional)</label>
-              <input
-                type="url"
                 value={dispatchTrackingLink}
                 onChange={(e) => setDispatchTrackingLink(e.target.value)}
-                placeholder="https://..."
+                placeholder="https://... (supports {awb} placeholder)"
+                className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
+              />
+              {dispatchTrackingLink &&
+                /\{\{?\s*(awb|awbNumber|tracking|trackingNumber)\s*\}?\}/i.test(dispatchTrackingLink) &&
+                dispatchAwb.trim() && (
+                  <p className="mt-1 text-[10px] text-stone-500 break-all">
+                    Resolved link:{' '}
+                    <span className="font-mono text-[#431067]">
+                      {resolveCourierTrackingLink(dispatchTrackingLink, dispatchAwb)}
+                    </span>
+                  </p>
+                )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Support Phone (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={dispatchSupportPhone}
+                  onChange={(e) => setDispatchSupportPhone(e.target.value)}
+                  placeholder="e.g. 1800-..."
+                  className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-stone-700 mb-1">
+                  Support Email (Optional)
+                </label>
+                <input
+                  type="email"
+                  value={dispatchSupportEmail}
+                  onChange={(e) => setDispatchSupportEmail(e.target.value)}
+                  placeholder="support@courier.com"
+                  className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-stone-700 mb-1">
+                Courier Office / Address (Optional)
+              </label>
+              <input
+                type="text"
+                value={dispatchAddress}
+                onChange={(e) => setDispatchAddress(e.target.value)}
+                placeholder="Branch / hub address"
                 className="w-full px-3 py-2 text-sm bg-ivory border border-stonewarm rounded-lg"
               />
             </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"

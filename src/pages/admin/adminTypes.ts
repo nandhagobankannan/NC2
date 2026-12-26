@@ -118,6 +118,7 @@ export interface AdminOrderDispatchDetails {
   trackingLink?: string;
   supportPhone?: string;
   supportEmail?: string;
+  address?: string;
   dispatchedAt?: string;
 }
 
@@ -230,14 +231,50 @@ export interface AdminProductSummary {
 export interface AdminCourier {
   id: string;
   name: string;
+  trackingLink?: string;
+  trackingUrlTemplate?: string;
   trackingUrl?: string;
   tracking_url?: string;
+  address?: string;
+  customerCarePhone?: string;
   supportPhone?: string;
   support_phone?: string;
   supportEmail?: string;
   support_email?: string;
   trackingMode?: string;
   courierCode?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export function getCourierTrackingUrl(courier?: AdminCourier | null): string {
+  if (!courier) return '';
+  return String(
+    courier.trackingLink ||
+      courier.trackingUrlTemplate ||
+      courier.trackingUrl ||
+      courier.tracking_url ||
+      ''
+  ).trim();
+}
+
+export function getCourierPhone(courier?: AdminCourier | null): string {
+  if (!courier) return '';
+  return String(
+    courier.customerCarePhone || courier.supportPhone || courier.support_phone || ''
+  ).trim();
+}
+
+export function getCourierEmail(courier?: AdminCourier | null): string {
+  if (!courier) return '';
+  return String(courier.supportEmail || courier.support_email || '').trim();
+}
+
+export function resolveCourierTrackingLink(template: string, awb: string): string {
+  const raw = String(template || '').trim();
+  const cleanAwb = String(awb || '').trim();
+  if (!raw || !cleanAwb) return raw;
+  return raw.replace(/\{\{?\s*(awb|awbNumber|tracking|trackingNumber)\s*\}?\}/gi, encodeURIComponent(cleanAwb));
 }
 
 export interface AdminNotice {
@@ -249,13 +286,18 @@ export interface AdminNotice {
 
 export interface AdminBanner {
   id?: string;
+  eyebrow?: string;
   title?: string;
   subtitle?: string;
   imageUrl?: string;
   image_url?: string;
+  mobileImageUrl?: string;
+  mobile_image_url?: string;
   linkUrl?: string;
   link_url?: string;
   ctaLabel?: string;
+  productIds?: string[];
+  createdAt?: string;
   active?: boolean;
 }
 
@@ -263,6 +305,9 @@ export interface AdminYouTubeShort {
   id?: string;
   title?: string;
   url: string;
+  videoId?: string;
+  productIds?: string[];
+  createdAt?: string;
 }
 
 export interface AdminSocialLinks {

@@ -13,6 +13,24 @@ interface HeroSlide {
   imageUrl: string;
   mobileImageUrl?: string;
   href: string;
+  isExternal?: boolean;
+}
+
+function resolveSafeBannerHref(raw?: string): { href: string; isExternal: boolean } | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return { href: trimmed, isExternal: false };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return { href: parsed.toString(), isExternal: true };
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }
 
 const ProductCarouselSection: React.FC<{
@@ -127,15 +145,34 @@ export const HomePage: React.FC = () => {
 
   const slides = useMemo<HeroSlide[]>(() => {
     if (banners.length > 0) {
-      return banners.map((b) => ({
-        id: b.id,
-        eyebrow: b.eyebrow || '',
-        title: b.title || '',
-        subtitle: b.subtitle || '',
-        imageUrl: safeImageUrl(b.imageUrl) || FALLBACK_HERO_BANNERS[0].imageUrl,
-        mobileImageUrl: safeImageUrl(b.mobileImageUrl),
-        href: `/banner?id=${encodeURIComponent(b.id)}`,
-      }));
+      return banners.map((b) => {
+        const linkedIds = Array.isArray(b.productIds)
+          ? b.productIds.map((pid) => String(pid || '').trim()).filter(Boolean)
+          : [];
+        const customLink = resolveSafeBannerHref(b.linkUrl);
+        let href = `/banner?id=${encodeURIComponent(b.id)}`;
+        let isExternal = false;
+        if (linkedIds.length === 1) {
+          href = `/product?id=${encodeURIComponent(linkedIds[0])}`;
+        } else if (linkedIds.length > 1) {
+          href = `/banner?id=${encodeURIComponent(b.id)}`;
+        } else if (customLink) {
+          href = customLink.href;
+          isExternal = customLink.isExternal;
+        }
+        const desktopUrl = safeImageUrl(b.imageUrl);
+        const mobileUrl = safeImageUrl(b.mobileImageUrl);
+        return {
+          id: b.id,
+          eyebrow: b.eyebrow || '',
+          title: b.title || '',
+          subtitle: b.subtitle || '',
+          imageUrl: desktopUrl || mobileUrl || FALLBACK_HERO_BANNERS[0].imageUrl,
+          mobileImageUrl: mobileUrl || undefined,
+          href,
+          isExternal,
+        };
+      });
     }
     return FALLBACK_HERO_BANNERS.map(({ ctaLabel: _unused, ...rest }) => rest);
   }, [banners]);
@@ -212,43 +249,64 @@ export const HomePage: React.FC = () => {
       >
         <div className="relative w-full max-w-full mx-auto px-3 sm:px-6 lg:px-8">
           <div className="relative overflow-hidden bg-transparent rounded-2xl sm:rounded-3xl lg:rounded-[30px] shadow-md ring-1 ring-black/5">
-            <Link
-              to={slide.href}
-              aria-label={slide.title || 'Featured Collection'}
-              className="group relative block w-full aspect-[16/15] md:aspect-[1024/450] xl:aspect-[1920/650] 2xl:aspect-[16/5] md:max-h-[78vh] overflow-hidden bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-soft"
-            >
-              <picture className="block w-full h-full">
-                {slide.mobileImageUrl && (
-                  <source media="(max-width: 767px)" srcSet={slide.mobileImageUrl} />
-                )}
-                <img
-                  src={slide.imageUrl}
-                  alt={slide.title || 'Neydhal Clothing Banner'}
-                  className="w-full h-full object-cover object-center pointer-events-none"
-                />
-              </picture>
-              {(slide.eyebrow || slide.title || slide.subtitle) && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 p-5 pb-10 md:px-8 md:pt-6 md:pb-11 lg:px-12 lg:pt-8 lg:pb-12 2xl:px-16 2xl:pt-10 2xl:pb-14 bg-transparent flex flex-col md:flex-row md:items-end justify-between gap-2.5 md:gap-4">
-                  <div className="min-w-0 max-w-2xl drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]">
-                    {slide.eyebrow && (
-                      <span className="inline-block text-[10px] md:text-xs font-semibold uppercase tracking-[0.18em] text-gold-soft">
-                        {slide.eyebrow}
-                      </span>
+            {(() => {
+              const bannerContent = (
+                <>
+                  <picture className="block w-full h-full">
+                    {slide.mobileImageUrl && (
+                      <source media="(max-width: 767px)" srcSet={slide.mobileImageUrl} />
                     )}
-                    {slide.title && (
-                      <h1 className="mt-1 font-display text-2xl md:text-3xl lg:text-4xl 2xl:text-5xl font-semibold text-white leading-tight text-balance">
-                        {slide.title}
-                      </h1>
-                    )}
-                    {slide.subtitle && (
-                      <p className="mt-1.5 text-xs md:text-sm 2xl:text-base text-white/95 max-w-xl leading-relaxed line-clamp-2">
-                        {slide.subtitle}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </Link>
+                    <img
+                      src={slide.imageUrl}
+                      alt={slide.title || 'Neydhal Clothing Banner'}
+                      className="w-full h-full object-cover object-center pointer-events-none"
+                    />
+                  </picture>
+                  {(slide.eyebrow || slide.title || slide.subtitle) && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 p-5 pb-10 md:px-8 md:pt-6 md:pb-11 lg:px-12 lg:pt-8 lg:pb-12 2xl:px-16 2xl:pt-10 2xl:pb-14 bg-transparent flex flex-col md:flex-row md:items-end justify-between gap-2.5 md:gap-4">
+                      <div className="min-w-0 max-w-2xl drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]">
+                        {slide.eyebrow && (
+                          <span className="inline-block text-[10px] md:text-xs font-semibold uppercase tracking-[0.18em] text-gold-soft">
+                            {slide.eyebrow}
+                          </span>
+                        )}
+                        {slide.title && (
+                          <h1 className="mt-1 font-display text-2xl md:text-3xl lg:text-4xl 2xl:text-5xl font-semibold text-white leading-tight text-balance">
+                            {slide.title}
+                          </h1>
+                        )}
+                        {slide.subtitle && (
+                          <p className="mt-1.5 text-xs md:text-sm 2xl:text-base text-white/95 max-w-xl leading-relaxed line-clamp-2">
+                            {slide.subtitle}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+              const bannerLinkClass =
+                'group relative block w-full aspect-[16/15] md:aspect-[1024/450] xl:aspect-[1920/650] 2xl:aspect-[16/5] md:max-h-[78vh] overflow-hidden bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-soft';
+              return slide.isExternal ? (
+                <a
+                  href={slide.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={slide.title || 'Featured Collection'}
+                  className={bannerLinkClass}
+                >
+                  {bannerContent}
+                </a>
+              ) : (
+                <Link
+                  to={slide.href}
+                  aria-label={slide.title || 'Featured Collection'}
+                  className={bannerLinkClass}
+                >
+                  {bannerContent}
+                </Link>
+              );
+            })()}
 
             {slides.length > 1 && (
               <>

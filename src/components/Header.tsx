@@ -94,11 +94,22 @@ export const Header: React.FC<HeaderProps> = ({ onOpenMenu, onOpenNotifications 
             to="/"
             className="inline-flex items-center gap-2 sm:gap-3 font-display font-semibold tracking-tight text-white whitespace-nowrap shrink-0 p-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-soft rounded"
           >
-            <img
-              src={BRAND_LOGO_URL}
-              alt="Neydhal Clothing logo"
-              className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-white p-1 object-contain shrink-0 ring-2 ring-gold-soft/85 shadow-md"
-            />
+            <span className="relative inline-flex shrink-0">
+              <img
+                src={BRAND_LOGO_URL}
+                alt="Neydhal Clothing logo"
+                className="w-10 h-10 sm:w-12 sm:h-12 rounded-full bg-white p-1 object-contain shrink-0 ring-2 ring-gold-soft/85 shadow-md"
+              />
+              {authenticated && (
+                <span
+                  title="Signed in"
+                  aria-label="Signed in"
+                  className="absolute -bottom-0.5 -right-0.5 w-4 h-4 sm:w-[18px] sm:h-[18px] rounded-full bg-emerald-500 text-white ring-2 ring-[#431067] flex items-center justify-center shadow-sm"
+                >
+                  <i className="fa-solid fa-check text-[8px] sm:text-[9px]" aria-hidden="true" />
+                </span>
+              )}
+            </span>
             <span className="whitespace-nowrap leading-tight text-lg sm:text-[26px] lg:text-[22px] xl:text-[24px] 2xl:text-[30px]">
               Neydhal Clothing
             </span>
