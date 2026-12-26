@@ -61,6 +61,7 @@ export const AdminPortalPage: React.FC = () => {
   const [orders, setOrders] = useState<AdminOrderSummary[]>([]);
   const [products, setProducts] = useState<AdminProductSummary[]>([]);
   const [categories, setCategories] = useState<{ saree?: string[]; blouse?: string[] }>({});
+  const [categoryImages, setCategoryImages] = useState<Record<string, string>>({});
   const [hiddenCategories, setHiddenCategories] = useState<string[]>([]);
   const [notices, setNotices] = useState<AdminNotice[]>([]);
   const [couriers, setCouriers] = useState<AdminCourier[]>([]);
@@ -197,6 +198,9 @@ export const AdminPortalPage: React.FC = () => {
       if (Array.isArray(data.orders)) setOrders(data.orders);
       if (Array.isArray(data.products)) setProducts(data.products);
       if (data.categories && typeof data.categories === 'object') setCategories(data.categories);
+      if (data.categoryImages && typeof data.categoryImages === 'object') {
+        setCategoryImages(data.categoryImages);
+      }
       if (Array.isArray(data.hiddenCategories)) setHiddenCategories(data.hiddenCategories);
       else if (Array.isArray(data.settings?.hiddenCategories)) {
         setHiddenCategories(data.settings.hiddenCategories);
@@ -520,6 +524,7 @@ export const AdminPortalPage: React.FC = () => {
             session={session}
             products={products}
             categories={categories}
+            categoryImages={categoryImages}
             hiddenCategories={hiddenCategories}
             gstCategories={gstCategories}
             focusProductId={focusProductId}

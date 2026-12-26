@@ -31,7 +31,7 @@ export const ProductDetailPage: React.FC = () => {
   const shortIdParam = (searchParams.get('shortId') || '').trim();
   const shortsBackHref = shortIdParam ? `/short?id=${encodeURIComponent(shortIdParam)}` : '/short';
 
-  const { visibleProducts, settings, getProductByIdOrSku } = useStore();
+  const { visibleProducts, hiddenCategories, settings, getProductByIdOrSku } = useStore();
   const { bag, addToBag, updateBagQty, openBag, isWishlisted, toggleWishlist } = useBagWishlist();
   const { showToast } = useToast();
 
@@ -98,12 +98,30 @@ export const ProductDetailPage: React.FC = () => {
     return Array.from(new Set(urls));
   }, [product]);
 
+  const hiddenCategorySet = useMemo(
+    () => new Set(hiddenCategories.map((k) => k.trim().toLowerCase())),
+    [hiddenCategories]
+  );
+
+  const isProductCategoryHidden = (p: StoreProduct | null | undefined): boolean => {
+    if (!p) return false;
+    return hiddenCategorySet.has(`${p.category}::${p.subcategory}`.toLowerCase());
+  };
+
   const colorVariants = useMemo(() => {
     if (!product || !product.color_variants?.length) return [];
     return product.color_variants
       .map((vid) => getProductByIdOrSku(vid))
-      .filter((p): p is StoreProduct => Boolean(p && p.id !== product.id));
-  }, [product, getProductByIdOrSku]);
+      .filter(
+        (p): p is StoreProduct =>
+          Boolean(
+            p &&
+              p.id !== product.id &&
+              !p.hidden &&
+              !hiddenCategorySet.has(`${p.category}::${p.subcategory}`.toLowerCase())
+          )
+      );
+  }, [product, getProductByIdOrSku, hiddenCategorySet]);
 
   const relatedProducts = useMemo(() => {
     if (!product) return [];
@@ -128,7 +146,7 @@ export const ProductDetailPage: React.FC = () => {
     );
   }
 
-  if (notFound || !product) {
+  if (notFound || !product || product.hidden || isProductCategoryHidden(product)) {
     return (
       <div className="w-full lg:max-w-[96%] 2xl:max-w-[94%] mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="text-center py-16 px-6 bg-white border border-stonewarm rounded-2xl shadow-sm">

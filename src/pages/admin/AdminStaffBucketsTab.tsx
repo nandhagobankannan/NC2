@@ -925,6 +925,26 @@ export const AdminStaffBucketsTab: React.FC<AdminStaffBucketsTabProps> = ({
                     <p className="text-[11px] text-stone-500 tabular-nums">
                       {items.reduce((s, i) => s + (Number(i.quantity) || 1), 0)} unit(s)
                     </p>
+                    {session.role === 'admin' && (() => {
+                      const sc = order.gstBreakdown?.shippingCalculation;
+                      const weightGrams = Number(order.gstBreakdown?.totalWeightGrams || 0);
+                      if (!sc && weightGrams <= 0) return null;
+                      return (
+                        <p className="text-[10px] text-stone-600 bg-ivory border border-stonewarm/70 rounded px-2 py-0.5 tabular-nums whitespace-nowrap">
+                          <strong className="text-stone-800">
+                            {sc ? sc.effectiveWeightKg.toFixed(2) : (weightGrams / 1000).toFixed(2)} kg
+                          </strong>
+                          {sc && (
+                            <span className="text-[#431067] font-medium">
+                              {' · '}
+                              {sc.freeThresholdApplied
+                                ? 'Free shipping'
+                                : `${sc.slabUnits} slab${sc.slabUnits === 1 ? '' : 's'} · ${sc.isPrimaryState ? 'In-state' : 'Out-of-state'}`}
+                            </span>
+                          )}
+                        </p>
+                      );
+                    })()}
                   </div>
                 </div>
 

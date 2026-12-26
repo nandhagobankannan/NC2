@@ -6,7 +6,14 @@ import { useBagWishlist } from '../context/BagWishlistContext';
 import { useStore } from '../context/StoreContext';
 import { useToast } from '../context/ToastContext';
 import { getSizeStock, getUnitPricing, safeImageUrl } from '../lib/api';
-import { parseRupeesToPaise } from '../lib/shippingPackaging';
+import {
+  calculateShippingAndPackaging,
+  parseRupeesToPaise,
+  toInclusiveRupeeSplit,
+  type ShippingCalculationResult,
+  type ShippingPackagingRules,
+} from '../lib/shippingPackaging';
+import { readLocalShippingRules, writeLocalShippingRules } from '../lib/shippingPackagingRepo';
 import {
   BAG_STORAGE_KEY,
   CUSTOMER_ORDERS_KEY,
@@ -48,6 +55,7 @@ interface CheckoutItem {
   savings: number;
   gstCategoryId: string;
   hsnCode: string;
+  weight_grams: number;
   image_url: string;
 }
 
@@ -57,6 +65,8 @@ interface PendingCheckoutResolved {
   subtotal: number;
   totalSavings: number;
   totalUnits: number;
+  totalWeightGrams: number;
+  totalWeightKg: number;
 }
 
 interface AddressDraft {
@@ -97,6 +107,9 @@ interface GstBreakdown {
   sellerTaxProfile?: { state?: string; [key: string]: unknown };
   shippingGstRule?: Record<string, unknown>;
   packagingCharges?: PackagingChargesConfig;
+  shippingPackagingRules?: ShippingPackagingRules;
+  totalWeightGrams?: number;
+  shippingCalculation?: ShippingCalculationResult | null;
   shipping?: {
     shippingCharge?: number;
     packagingCharge?: number;
@@ -443,6 +456,9 @@ export const PlaceOrderPage: React.FC = () => {
   const [packagingCharges, setPackagingCharges] = useState<PackagingChargesConfig>(() =>
     readLocalPackagingCharges()
   );
+  const [shippingRules, setShippingRules] = useState<ShippingPackagingRules>(() =>
+    readLocalShippingRules()
+  );
   const [sellerState, setSellerState] = useState<string>('Tamil Nadu');
   const [gstBreakdown, setGstBreakdown] = useState<GstBreakdown | null>(null);
   const gstCalcSeqRef = useRef(0);
@@ -476,7 +492,11 @@ export const PlaceOrderPage: React.FC = () => {
     if (settings.sellerTaxProfile?.state) {
       setSellerState(String(settings.sellerTaxProfile.state).trim() || 'Tamil Nadu');
     }
-  }, [settings.packagingCharges, settings.sellerTaxProfile]);
+    if (settings.shippingPackagingRules) {
+      setShippingRules(settings.shippingPackagingRules);
+      writeLocalShippingRules(settings.shippingPackagingRules);
+    }
+  }, [settings.packagingCharges, settings.sellerTaxProfile, settings.shippingPackagingRules]);
 
   // BroadcastChannel setup for cross-tab catalog/order updates
   useEffect(() => {
@@ -660,6 +680,7 @@ export const PlaceOrderPage: React.FC = () => {
         savings: savingsPerUnit * qty,
         gstCategoryId: prod.gst_category_id || '',
         hsnCode: prod.hsn_code || '',
+        weight_grams: Math.max(0, Math.round(Number(prod.weight_grams) || 0)),
         image_url: prod.image_url || '',
       });
     });
@@ -669,12 +690,18 @@ export const PlaceOrderPage: React.FC = () => {
     const subtotal = resolvedItems.reduce((sum, it) => sum + it.lineTotal, 0);
     const totalSavings = resolvedItems.reduce((sum, it) => sum + it.savings, 0);
     const totalUnits = resolvedItems.reduce((sum, it) => sum + it.quantity, 0);
+    const totalWeightGrams = resolvedItems.reduce(
+      (sum, it) => sum + Math.max(0, Math.round(Number(it.weight_grams) || 0)) * it.quantity,
+      0
+    );
     return {
       source: checkoutSpec.source,
       items: resolvedItems,
       subtotal,
       totalSavings,
       totalUnits,
+      totalWeightGrams,
+      totalWeightKg: totalWeightGrams / 1000,
     };
   }, [allProducts, checkoutSpec, hiddenCategorySet]);
 
@@ -711,15 +738,31 @@ export const PlaceOrderPage: React.FC = () => {
     [packagingCharges]
   );
 
-  // Optimistic local summary calculations
+  // Optimistic local summary calculations (weight-slab rules when items carry weights, flat state fallback otherwise)
   const selectedDeliveryState = address.deliveryState.trim();
   const hasSelectedState = Boolean(selectedDeliveryState);
-  const optimisticDelivery = getDeliveryChargeForState(
-    hasSelectedState ? selectedDeliveryState : sellerState
-  );
-  const optimisticPackaging = pendingCheckout
-    ? computePackagingCharge(pendingCheckout.totalUnits)
-    : 0;
+  const optimisticState = hasSelectedState ? selectedDeliveryState : sellerState;
+  const optimisticWeightCalc = useMemo<ShippingCalculationResult | null>(() => {
+    if (!pendingCheckout || !shippingRules.isActive || pendingCheckout.totalWeightGrams <= 0) {
+      return null;
+    }
+    return calculateShippingAndPackaging(shippingRules, {
+      destinationState: optimisticState,
+      totalWeightKg: pendingCheckout.totalWeightKg,
+      cartSubtotalPaise: parseRupeesToPaise(pendingCheckout.subtotal),
+      totalItemsCount: pendingCheckout.totalUnits,
+    });
+  }, [pendingCheckout, shippingRules, optimisticState]);
+
+  const optimisticSplit = optimisticWeightCalc ? toInclusiveRupeeSplit(optimisticWeightCalc) : null;
+  const optimisticDelivery = optimisticSplit
+    ? optimisticSplit.deliveryCharge
+    : getDeliveryChargeForState(optimisticState);
+  const optimisticPackaging = optimisticSplit
+    ? optimisticSplit.packagingCharge
+    : pendingCheckout
+      ? computePackagingCharge(pendingCheckout.totalUnits)
+      : 0;
   const optimisticCombined = Number((optimisticDelivery + optimisticPackaging).toFixed(2));
   const optimisticSubtotal = pendingCheckout ? pendingCheckout.subtotal : 0;
   const optimisticGrandTotal = Number((optimisticSubtotal + optimisticCombined).toFixed(2));
@@ -729,8 +772,12 @@ export const PlaceOrderPage: React.FC = () => {
     if (!pendingCheckout || pendingCheckout.items.length === 0 || confirmedOrder) return;
     const reqSeq = ++gstCalcSeqRef.current;
     const effectiveState = selectedDeliveryState || sellerState;
-    const localDelivery = getDeliveryChargeForState(effectiveState);
-    const localPackaging = computePackagingCharge(pendingCheckout.totalUnits);
+    const localDelivery = optimisticSplit
+      ? optimisticSplit.deliveryCharge
+      : getDeliveryChargeForState(effectiveState);
+    const localPackaging = optimisticSplit
+      ? optimisticSplit.packagingCharge
+      : computePackagingCharge(pendingCheckout.totalUnits);
 
     const run = async () => {
       try {
@@ -755,6 +802,7 @@ export const PlaceOrderPage: React.FC = () => {
               unitPrice: it.unitPrice,
               gstCategoryId: it.gstCategoryId || '',
               hsnCode: it.hsnCode || '',
+              weight_grams: it.weight_grams || 0,
             })),
           }),
         });
@@ -764,6 +812,10 @@ export const PlaceOrderPage: React.FC = () => {
         setGstBreakdown(data);
         if (data.sellerTaxProfile?.state) {
           setSellerState(String(data.sellerTaxProfile.state).trim() || 'Tamil Nadu');
+        }
+        if (data.shippingPackagingRules) {
+          setShippingRules(data.shippingPackagingRules);
+          writeLocalShippingRules(data.shippingPackagingRules);
         }
         if (data.packagingCharges) {
           const norm = normalizePackagingConfig(data.packagingCharges);
@@ -782,6 +834,7 @@ export const PlaceOrderPage: React.FC = () => {
     selectedDeliveryState,
     sellerState,
     confirmedOrder,
+    optimisticSplit,
     getDeliveryChargeForState,
     computePackagingCharge,
   ]);

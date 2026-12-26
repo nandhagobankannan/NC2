@@ -1,3 +1,5 @@
+import type { ShippingPackagingRules } from '../lib/shippingPackaging';
+
 export type ProductCategory = 'saree' | 'blouse';
 
 export interface StoreProduct {
@@ -23,6 +25,7 @@ export interface StoreProduct {
   with_blouse: boolean;
   gst_category_id: string;
   hsn_code: string;
+  weight_grams?: number;
   review_average: number;
   review_count: number;
   out_of_stock: boolean;
@@ -113,6 +116,7 @@ export interface StoreSettings {
     [key: string]: unknown;
   };
   shippingGstRule?: Record<string, unknown>;
+  shippingPackagingRules?: ShippingPackagingRules;
 }
 
 export interface StoreBootstrapResponse {

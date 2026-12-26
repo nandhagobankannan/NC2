@@ -62,6 +62,7 @@ create table if not exists public.products (
   with_blouse boolean not null default true,
   gst_category_id text not null default '',
   hsn_code text not null default '',
+  weight_grams integer not null default 0 check (weight_grams >= 0),
   out_of_stock boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -78,6 +79,7 @@ alter table public.products add column if not exists gst_category_id text not nu
 alter table public.products add column if not exists hsn_code text not null default '';
 alter table public.products add column if not exists cost_price numeric(10,2) null;
 alter table public.products add column if not exists cost_gst_mode text not null default 'inclusive';
+alter table public.products add column if not exists weight_grams integer not null default 0;
 
 -- 2B. PRODUCT_IMAGES (Normalized Multiple Image URLs per Product — Cloudflare R2 URLs)
 create table if not exists public.product_images (

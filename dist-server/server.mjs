@@ -783,6 +783,390 @@ function isPartialRefundAmount(refundAmount, totalAmount) {
   return Number.isFinite(ref) && Number.isFinite(total) && ref > 0 && total > 0 && ref < total - 0.01;
 }
 
+// src/lib/shippingPackaging.ts
+var DEFAULT_SHIPPING_PACKAGING_RULES = {
+  id: "default",
+  isActive: true,
+  primaryState: "Tamil Nadu",
+  stepWeightKg: 1,
+  insideStateRatePaise: 4e3,
+  // ₹40
+  outsideStateRatePaise: 6e3,
+  // ₹60
+  slabOverrides: [],
+  packagingEnabled: true,
+  packagingMode: "flat_per_order",
+  packagingAmountPaise: 1500,
+  // ₹15
+  packagingWeightBufferEnabled: false,
+  packagingWeightBufferKg: 0.05,
+  gstRatePercent: 5,
+  gstPricingMode: "inclusive",
+  freeThresholdEnabled: false,
+  freeThresholdMinSubtotalPaise: 0,
+  freeThresholdScope: "both",
+  updatedAt: ""
+};
+var STATE_ALIASES = {
+  tn: "tamil nadu",
+  tamilnadu: "tamil nadu",
+  "tamil nadu": "tamil nadu",
+  "tamil-nadu": "tamil nadu",
+  kl: "kerala",
+  kerala: "kerala",
+  ka: "karnataka",
+  karnataka: "karnataka",
+  ap: "andhra pradesh",
+  andhrapradesh: "andhra pradesh",
+  ts: "telangana",
+  tg: "telangana",
+  telangana: "telangana",
+  mh: "maharashtra",
+  maharashtra: "maharashtra",
+  dl: "delhi",
+  "new delhi": "delhi",
+  delhi: "delhi",
+  gj: "gujarat",
+  gujarat: "gujarat",
+  rj: "rajasthan",
+  rajasthan: "rajasthan",
+  up: "uttar pradesh",
+  uttarpradesh: "uttar pradesh",
+  mp: "madhya pradesh",
+  madhyapradesh: "madhya pradesh",
+  wb: "west bengal",
+  westbengal: "west bengal",
+  br: "bihar",
+  bihar: "bihar",
+  od: "odisha",
+  or: "odisha",
+  orissa: "odisha",
+  odisha: "odisha",
+  pb: "punjab",
+  punjab: "punjab",
+  hr: "haryana",
+  haryana: "haryana",
+  ga: "goa",
+  goa: "goa",
+  as: "assam",
+  assam: "assam",
+  jh: "jharkhand",
+  jharkhand: "jharkhand",
+  cg: "chhattisgarh",
+  ct: "chhattisgarh",
+  chhattisgarh: "chhattisgarh",
+  uk: "uttarakhand",
+  ut: "uttarakhand",
+  uttarakhand: "uttarakhand",
+  hp: "himachal pradesh",
+  himachalpradesh: "himachal pradesh",
+  jk: "jammu and kashmir",
+  "jammu & kashmir": "jammu and kashmir",
+  "jammu and kashmir": "jammu and kashmir",
+  la: "ladakh",
+  ladakh: "ladakh",
+  py: "puducherry",
+  pondicherry: "puducherry",
+  puducherry: "puducherry",
+  ch: "chandigarh",
+  chandigarh: "chandigarh",
+  sk: "sikkim",
+  sikkim: "sikkim",
+  tr: "tripura",
+  tripura: "tripura",
+  mn: "manipur",
+  manipur: "manipur",
+  ml: "meghalaya",
+  meghalaya: "meghalaya",
+  mz: "mizoram",
+  mizoram: "mizoram",
+  nl: "nagaland",
+  nagaland: "nagaland",
+  ar: "arunachal pradesh",
+  arunachalpradesh: "arunachal pradesh"
+};
+function normalizeStateName(raw) {
+  const cleaned = String(raw ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+  if (!cleaned) return "";
+  if (STATE_ALIASES[cleaned]) return STATE_ALIASES[cleaned];
+  const compact = cleaned.replace(/[\s._-]+/g, "");
+  if (STATE_ALIASES[compact]) return STATE_ALIASES[compact];
+  return cleaned;
+}
+function paiseToRupeeNumber(paise) {
+  const safe = Number.isFinite(paise) ? Math.round(paise) : 0;
+  return Number((safe / 100).toFixed(2));
+}
+function toInclusiveRupeeSplit(result) {
+  const baseTotal = result.combinedShippingAndPackagingPaise;
+  const inclusiveTotal = result.combinedChargePaise;
+  if (baseTotal <= 0 || inclusiveTotal <= 0) {
+    return { deliveryCharge: 0, packagingCharge: 0, combinedCharge: 0 };
+  }
+  if (result.gstPricingMode !== "exclusive" || inclusiveTotal === baseTotal) {
+    return {
+      deliveryCharge: paiseToRupeeNumber(result.deliveryChargePaise),
+      packagingCharge: paiseToRupeeNumber(result.packagingChargePaise),
+      combinedCharge: paiseToRupeeNumber(inclusiveTotal)
+    };
+  }
+  const deliveryInclusivePaise = Math.round(result.deliveryChargePaise * inclusiveTotal / baseTotal);
+  const packagingInclusivePaise = inclusiveTotal - deliveryInclusivePaise;
+  return {
+    deliveryCharge: paiseToRupeeNumber(deliveryInclusivePaise),
+    packagingCharge: paiseToRupeeNumber(packagingInclusivePaise),
+    combinedCharge: paiseToRupeeNumber(inclusiveTotal)
+  };
+}
+function calculateShippingAndPackaging(rulesInput, input) {
+  const rules = {
+    ...DEFAULT_SHIPPING_PACKAGING_RULES,
+    ...rulesInput || {},
+    slabOverrides: Array.isArray(rulesInput?.slabOverrides) ? rulesInput.slabOverrides : DEFAULT_SHIPPING_PACKAGING_RULES.slabOverrides
+  };
+  const primaryState = rules.primaryState.trim() || "Tamil Nadu";
+  const normalizedPrimaryState = normalizeStateName(primaryState) || "tamil nadu";
+  const rawDest = String(input.destinationState ?? "").trim();
+  const normalizedDestinationState = normalizeStateName(rawDest);
+  const isPrimaryState = normalizedDestinationState !== "" ? normalizedDestinationState === normalizedPrimaryState : true;
+  const rawWeightKg = Number.isFinite(input.totalWeightKg) && input.totalWeightKg > 0 ? Number(input.totalWeightKg) : 0;
+  const cartSubtotalPaise = Number.isFinite(input.cartSubtotalPaise) && input.cartSubtotalPaise > 0 ? Math.round(input.cartSubtotalPaise) : 0;
+  const totalItemsCount = Number.isFinite(input.totalItemsCount) && input.totalItemsCount > 0 ? Math.floor(input.totalItemsCount) : 0;
+  const stepWeightKg = Number.isFinite(rules.stepWeightKg) && rules.stepWeightKg > 0 ? Number(rules.stepWeightKg) : 1;
+  const gstRatePercent = Number.isFinite(rules.gstRatePercent) && rules.gstRatePercent >= 0 ? Math.min(100, Number(rules.gstRatePercent)) : 0;
+  if (!rules.isActive) {
+    return {
+      rulesActive: false,
+      primaryState,
+      normalizedPrimaryState,
+      destinationState: rawDest || primaryState,
+      normalizedDestinationState: normalizedDestinationState || normalizedPrimaryState,
+      isPrimaryState,
+      rawWeightKg,
+      bufferAppliedKg: 0,
+      effectiveWeightKg: rawWeightKg,
+      stepWeightKg,
+      slabUnits: 0,
+      usedSlabOverride: false,
+      deliveryChargePaise: 0,
+      packagingChargePaise: 0,
+      packagingMode: rules.packagingMode,
+      freeThresholdApplied: false,
+      freeThresholdScope: rules.freeThresholdScope,
+      waivedAmountPaise: 0,
+      combinedShippingAndPackagingPaise: 0,
+      gstRatePercent,
+      gstPricingMode: rules.gstPricingMode,
+      taxableValuePaise: 0,
+      gstAmountPaise: 0,
+      combinedChargePaise: 0,
+      orderTotalWithShippingPaise: cartSubtotalPaise
+    };
+  }
+  const rawMg = Math.round(rawWeightKg * 1e6);
+  const bufferMg = rules.packagingWeightBufferEnabled && Number.isFinite(rules.packagingWeightBufferKg) && rules.packagingWeightBufferKg > 0 && (rawMg > 0 || totalItemsCount > 0) ? Math.round(rules.packagingWeightBufferKg * 1e6) : 0;
+  const effectiveMg = rawMg + bufferMg;
+  const stepMg = Math.max(1, Math.round(stepWeightKg * 1e6));
+  const bufferAppliedKg = bufferMg / 1e6;
+  const effectiveWeightKg = effectiveMg / 1e6;
+  const slabUnits = effectiveMg > 0 ? Math.ceil(effectiveMg / stepMg) : 0;
+  let rawDeliveryPaise = 0;
+  let usedSlabOverride = false;
+  if (slabUnits > 0) {
+    const override = rules.slabOverrides.find((o) => Math.floor(o.slabIndex) === slabUnits);
+    if (override) {
+      usedSlabOverride = true;
+      rawDeliveryPaise = Math.max(
+        0,
+        Math.round(isPrimaryState ? override.insideStatePricePaise : override.outsideStatePricePaise)
+      );
+    } else {
+      const ratePerStep = Math.max(
+        0,
+        Math.round(isPrimaryState ? rules.insideStateRatePaise : rules.outsideStateRatePaise)
+      );
+      rawDeliveryPaise = slabUnits * ratePerStep;
+    }
+  }
+  let rawPackagingPaise = 0;
+  const hasOrderContent = rawMg > 0 || totalItemsCount > 0;
+  if (rules.packagingEnabled && hasOrderContent) {
+    const amtPaise = Math.max(0, Math.round(rules.packagingAmountPaise));
+    if (rules.packagingMode === "per_slab") {
+      rawPackagingPaise = slabUnits * amtPaise;
+    } else if (rules.packagingMode === "per_item") {
+      const items = totalItemsCount > 0 ? totalItemsCount : 0;
+      rawPackagingPaise = items * amtPaise;
+    } else {
+      rawPackagingPaise = amtPaise;
+    }
+  }
+  let deliveryChargePaise = rawDeliveryPaise;
+  let packagingChargePaise = rawPackagingPaise;
+  let freeThresholdApplied = false;
+  let waivedAmountPaise = 0;
+  const minSubtotalPaise = Math.max(0, Math.round(rules.freeThresholdMinSubtotalPaise));
+  if (rules.freeThresholdEnabled && minSubtotalPaise > 0 && cartSubtotalPaise >= minSubtotalPaise && (rawDeliveryPaise > 0 || rawPackagingPaise > 0)) {
+    freeThresholdApplied = true;
+    if (rules.freeThresholdScope === "delivery_only") {
+      waivedAmountPaise = rawDeliveryPaise;
+      deliveryChargePaise = 0;
+    } else {
+      waivedAmountPaise = rawDeliveryPaise + rawPackagingPaise;
+      deliveryChargePaise = 0;
+      packagingChargePaise = 0;
+    }
+  }
+  const combinedShippingAndPackagingPaise = deliveryChargePaise + packagingChargePaise;
+  let taxableValuePaise = 0;
+  let gstAmountPaise = 0;
+  let combinedChargePaise = 0;
+  if (combinedShippingAndPackagingPaise > 0) {
+    const rateBasisPoints = Math.round(gstRatePercent * 100);
+    if (rules.gstPricingMode === "exclusive") {
+      taxableValuePaise = combinedShippingAndPackagingPaise;
+      gstAmountPaise = Math.round(combinedShippingAndPackagingPaise * rateBasisPoints / 1e4);
+      combinedChargePaise = taxableValuePaise + gstAmountPaise;
+    } else {
+      taxableValuePaise = Math.round(
+        combinedShippingAndPackagingPaise * 1e4 / (1e4 + rateBasisPoints)
+      );
+      gstAmountPaise = combinedShippingAndPackagingPaise - taxableValuePaise;
+      combinedChargePaise = combinedShippingAndPackagingPaise;
+    }
+  }
+  return {
+    rulesActive: true,
+    primaryState,
+    normalizedPrimaryState,
+    destinationState: rawDest || primaryState,
+    normalizedDestinationState: normalizedDestinationState || normalizedPrimaryState,
+    isPrimaryState,
+    rawWeightKg,
+    bufferAppliedKg,
+    effectiveWeightKg,
+    stepWeightKg,
+    slabUnits,
+    usedSlabOverride,
+    deliveryChargePaise,
+    packagingChargePaise,
+    packagingMode: rules.packagingMode,
+    freeThresholdApplied,
+    freeThresholdScope: rules.freeThresholdScope,
+    waivedAmountPaise,
+    combinedShippingAndPackagingPaise,
+    gstRatePercent,
+    gstPricingMode: rules.gstPricingMode,
+    taxableValuePaise,
+    gstAmountPaise,
+    combinedChargePaise,
+    orderTotalWithShippingPaise: cartSubtotalPaise + combinedChargePaise
+  };
+}
+function validateShippingPackagingRules(raw) {
+  if (!raw || typeof raw !== "object") {
+    return { ok: false, error: "Shipping & Packaging rules payload must be an object." };
+  }
+  const obj = raw;
+  const primaryState = String(obj.primaryState ?? DEFAULT_SHIPPING_PACKAGING_RULES.primaryState).trim();
+  if (!primaryState || primaryState.length < 2 || primaryState.length > 80) {
+    return { ok: false, error: "Primary / Home state name must be between 2 and 80 characters." };
+  }
+  const stepWeightKg = Number(obj.stepWeightKg ?? DEFAULT_SHIPPING_PACKAGING_RULES.stepWeightKg);
+  if (!Number.isFinite(stepWeightKg) || stepWeightKg <= 0 || stepWeightKg > 100) {
+    return { ok: false, error: "Step weight must be greater than 0 kg and at most 100 kg." };
+  }
+  const insideStateRatePaise = Math.round(
+    Number(obj.insideStateRatePaise ?? DEFAULT_SHIPPING_PACKAGING_RULES.insideStateRatePaise)
+  );
+  const outsideStateRatePaise = Math.round(
+    Number(obj.outsideStateRatePaise ?? DEFAULT_SHIPPING_PACKAGING_RULES.outsideStateRatePaise)
+  );
+  if (!Number.isFinite(insideStateRatePaise) || insideStateRatePaise < 0 || insideStateRatePaise > 1e7) {
+    return { ok: false, error: "Inside-state rate must be \u20B90 or greater." };
+  }
+  if (!Number.isFinite(outsideStateRatePaise) || outsideStateRatePaise < 0 || outsideStateRatePaise > 1e7) {
+    return { ok: false, error: "Outside-state rate must be \u20B90 or greater." };
+  }
+  const rawOverrides = Array.isArray(obj.slabOverrides) ? obj.slabOverrides : [];
+  const seenSlabs = /* @__PURE__ */ new Set();
+  const slabOverrides = [];
+  for (const entry of rawOverrides) {
+    if (!entry || typeof entry !== "object") continue;
+    const rec = entry;
+    const slabIndex = Math.floor(Number(rec.slabIndex));
+    const inside = Math.round(Number(rec.insideStatePricePaise));
+    const outside = Math.round(Number(rec.outsideStatePricePaise));
+    if (!Number.isInteger(slabIndex) || slabIndex < 1 || slabIndex > 100) {
+      return { ok: false, error: "Slab override index must be a whole number between 1 and 100." };
+    }
+    if (seenSlabs.has(slabIndex)) {
+      return { ok: false, error: `Duplicate slab override for slab #${slabIndex}.` };
+    }
+    if (!Number.isFinite(inside) || inside < 0 || !Number.isFinite(outside) || outside < 0) {
+      return { ok: false, error: `Slab #${slabIndex} prices must be \u20B90 or greater.` };
+    }
+    seenSlabs.add(slabIndex);
+    slabOverrides.push({
+      slabIndex,
+      insideStatePricePaise: inside,
+      outsideStatePricePaise: outside
+    });
+  }
+  slabOverrides.sort((a, b) => a.slabIndex - b.slabIndex);
+  const packagingModeRaw = String(obj.packagingMode ?? DEFAULT_SHIPPING_PACKAGING_RULES.packagingMode);
+  const packagingMode = packagingModeRaw === "per_slab" || packagingModeRaw === "per_item" ? packagingModeRaw : "flat_per_order";
+  const packagingAmountPaise = Math.round(
+    Number(obj.packagingAmountPaise ?? DEFAULT_SHIPPING_PACKAGING_RULES.packagingAmountPaise)
+  );
+  if (!Number.isFinite(packagingAmountPaise) || packagingAmountPaise < 0 || packagingAmountPaise > 1e7) {
+    return { ok: false, error: "Packaging charge amount must be \u20B90 or greater." };
+  }
+  const packagingWeightBufferKg = Number(
+    obj.packagingWeightBufferKg ?? DEFAULT_SHIPPING_PACKAGING_RULES.packagingWeightBufferKg
+  );
+  if (!Number.isFinite(packagingWeightBufferKg) || packagingWeightBufferKg < 0 || packagingWeightBufferKg > 20) {
+    return { ok: false, error: "Packaging weight buffer must be between 0 kg and 20 kg." };
+  }
+  const gstRatePercent = Number(obj.gstRatePercent ?? DEFAULT_SHIPPING_PACKAGING_RULES.gstRatePercent);
+  if (!Number.isFinite(gstRatePercent) || gstRatePercent < 0 || gstRatePercent > 100) {
+    return { ok: false, error: "Shared GST rate must be between 0% and 100%." };
+  }
+  const gstPricingMode = obj.gstPricingMode === "exclusive" ? "exclusive" : "inclusive";
+  const freeThresholdMinSubtotalPaise = Math.round(
+    Number(
+      obj.freeThresholdMinSubtotalPaise ?? DEFAULT_SHIPPING_PACKAGING_RULES.freeThresholdMinSubtotalPaise
+    )
+  );
+  if (!Number.isFinite(freeThresholdMinSubtotalPaise) || freeThresholdMinSubtotalPaise < 0) {
+    return { ok: false, error: "Free shipping threshold must be \u20B90 or greater." };
+  }
+  const freeThresholdScope = obj.freeThresholdScope === "delivery_only" ? "delivery_only" : "both";
+  return {
+    ok: true,
+    rules: {
+      id: typeof obj.id === "string" && obj.id.trim() ? obj.id.trim().slice(0, 64) : "default",
+      isActive: obj.isActive !== false,
+      primaryState,
+      stepWeightKg: Number(stepWeightKg.toFixed(3)),
+      insideStateRatePaise,
+      outsideStateRatePaise,
+      slabOverrides,
+      packagingEnabled: obj.packagingEnabled !== false,
+      packagingMode,
+      packagingAmountPaise,
+      packagingWeightBufferEnabled: Boolean(obj.packagingWeightBufferEnabled),
+      packagingWeightBufferKg: Number(packagingWeightBufferKg.toFixed(3)),
+      gstRatePercent: Number(gstRatePercent.toFixed(2)),
+      gstPricingMode,
+      freeThresholdEnabled: Boolean(obj.freeThresholdEnabled),
+      freeThresholdMinSubtotalPaise,
+      freeThresholdScope,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    }
+  };
+}
+
 // server.ts
 dotenv.config();
 var __dirname = typeof import.meta !== "undefined" && import.meta.url ? path.dirname(fileURLToPath(import.meta.url)) : process.cwd();
@@ -2705,7 +3089,11 @@ function buildCookieAttributes(req, cookiePath = "/", maxAgeSeconds) {
   const sameSitePref = stripWrappingQuotes2(process.env.COOKIE_SAME_SITE || "").toLowerCase();
   const useSameSiteNone = sameSitePref === "none" || !isProduction && sameSitePref !== "lax";
   if (isHttpsRequest(req)) {
-    parts.push("HttpOnly", "Secure", useSameSiteNone ? "SameSite=None" : "SameSite=Lax");
+    if (useSameSiteNone) {
+      parts.push("HttpOnly", "Secure", "SameSite=None", "Partitioned");
+    } else {
+      parts.push("HttpOnly", "Secure", "SameSite=Lax");
+    }
   } else {
     parts.push("HttpOnly", "SameSite=Lax");
   }
@@ -2781,6 +3169,7 @@ async function issueCustomerSession(req, res, customer) {
   const sessionTokenHash = hashTokenSha256(token);
   const refreshTokenHash = hashTokenSha256(refreshSecret);
   const userAgent = String(req.get("user-agent") || "").slice(0, 240);
+  let persistedToDb = false;
   if (supabaseAdmin && customerSessionsTableSupported) {
     try {
       const { error } = await supabaseAdmin.from("customer_sessions").insert([
@@ -2794,13 +3183,17 @@ async function issueCustomerSession(req, res, customer) {
           created_at: nowIso
         }
       ]);
-      if (error && isMissingTableNamedError(error, "customer_sessions")) {
-        customerSessionsTableSupported = false;
+      if (error) {
+        if (isMissingTableNamedError(error, "customer_sessions")) {
+          customerSessionsTableSupported = false;
+        }
+      } else {
+        persistedToDb = true;
       }
     } catch {
     }
   }
-  if (!supabaseAdmin || !customerSessionsTableSupported) {
+  if (!persistedToDb) {
     const existing = readLocalCustomerSessions();
     existing.push({
       id: sessionId,
@@ -4768,6 +5161,8 @@ function normalizeServerProduct(raw, usedSkus) {
   const gst_category_id = rawGstCat || inferDefaultGstCategoryId(category, id);
   const rawHsn = String(raw.hsn_code ?? raw.hsnCode ?? "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16);
   const hsn_code = rawHsn || defaultHsnForGstCategory(gst_category_id, category);
+  const rawWeightGrams = Number(raw.weight_grams ?? raw.weightGrams);
+  const weight_grams = Number.isFinite(rawWeightGrams) && rawWeightGrams > 0 ? Math.min(1e5, Math.round(rawWeightGrams)) : 0;
   return {
     id,
     sku,
@@ -4793,6 +5188,7 @@ function normalizeServerProduct(raw, usedSkus) {
     with_blouse,
     gst_category_id,
     hsn_code,
+    weight_grams,
     review_average,
     review_count,
     out_of_stock: Boolean(raw.out_of_stock) || stock_quantity <= 0,
@@ -10749,12 +11145,18 @@ function writeSocialLinksFallbackFile(social) {
   }
 }
 var DEFAULT_STORE_FOOTER_INFO = {
-  address: "",
-  phone: "",
-  supportEmail: "",
+  address: "36/A/4 15TH WARD ST-1, VOC Nagar, Omalur, Salem, Tamil Nadu - 636455",
+  phone: "+91 88073 92520",
+  supportEmail: "support@neydhalclothing.in",
   gstNumber: "",
   googleMapsUrl: ""
 };
+function hasAnyStoreFooterInfo(info) {
+  if (!info) return false;
+  return Boolean(
+    info.address || info.phone || info.supportEmail || info.gstNumber || info.googleMapsUrl
+  );
+}
 var STORE_FOOTER_INFO_FILE = path.resolve(DATA_DIR, "store-footer-info.json");
 function sanitizeStoreFooterPhone(raw) {
   return String(raw || "").replace(/[\r\n]+/g, " ").replace(/[^\d+\-()\s]/g, "").trim().slice(0, 40);
@@ -10779,7 +11181,8 @@ function readStoreFooterInfoFallbackFile() {
   try {
     if (!fs.existsSync(STORE_FOOTER_INFO_FILE)) return { ...DEFAULT_STORE_FOOTER_INFO };
     const parsed = JSON.parse(fs.readFileSync(STORE_FOOTER_INFO_FILE, "utf8"));
-    return sanitizeStoreFooterInfo(parsed);
+    const sanitized = sanitizeStoreFooterInfo(parsed);
+    return hasAnyStoreFooterInfo(sanitized) ? sanitized : { ...DEFAULT_STORE_FOOTER_INFO };
   } catch {
     return { ...DEFAULT_STORE_FOOTER_INFO };
   }
@@ -11251,6 +11654,22 @@ function sanitizeBannerImageUrl(raw) {
   }
   return "";
 }
+function sanitizeBannerLinkUrl(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed.slice(0, 500);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString().slice(0, 500);
+    }
+  } catch {
+    return "";
+  }
+  return "";
+}
 function sanitizeHomeBanners(raw) {
   if (!Array.isArray(raw)) return [];
   const seenIds = /* @__PURE__ */ new Set();
@@ -11260,7 +11679,7 @@ function sanitizeHomeBanners(raw) {
     const rec = entry;
     const imageUrl = sanitizeBannerImageUrl(rec.imageUrl ?? rec.image_url);
     const mobileImageUrl = sanitizeBannerImageUrl(rec.mobileImageUrl ?? rec.mobile_image_url);
-    if (!imageUrl) return;
+    if (!imageUrl && !mobileImageUrl) return;
     let id = String(rec.id || `banner-${idx + 1}`).trim().replace(/[^a-zA-Z0-9_-]/g, "");
     if (!id) id = `banner-${idx + 1}`;
     if (seenIds.has(id)) id = `${id}-${idx + 1}`;
@@ -11269,6 +11688,7 @@ function sanitizeHomeBanners(raw) {
     const title = String(rec.title || "").trim().slice(0, 120);
     const subtitle = String(rec.subtitle || "").trim().slice(0, 180);
     const ctaLabel = String(rec.ctaLabel ?? rec.cta_label ?? "").trim().slice(0, 40);
+    const linkUrl = sanitizeBannerLinkUrl(rec.linkUrl ?? rec.link_url);
     const rawProductIds = Array.isArray(rec.productIds) ? rec.productIds : [];
     const seenPids = /* @__PURE__ */ new Set();
     const productIds = [];
@@ -11286,8 +11706,9 @@ function sanitizeHomeBanners(raw) {
       title,
       subtitle,
       ctaLabel,
-      imageUrl,
+      imageUrl: imageUrl || mobileImageUrl,
       ...mobileImageUrl ? { mobileImageUrl } : {},
+      ...linkUrl ? { linkUrl } : {},
       productIds: productIds.slice(0, 80),
       createdAt
     });
@@ -12972,7 +13393,7 @@ async function sendOrderWebPushToCustomer(order, stageLabel, opts) {
   if (opts?.customMessage && opts.customMessage.trim()) {
     body = opts.customMessage.trim().slice(0, 220);
   }
-  const targetUrl = `/my-orders.html?order=${encodeURIComponent(orderRef)}`;
+  const targetUrl = `/my-orders?order=${encodeURIComponent(orderRef)}`;
   const { sent, total } = await sendCustomerWebPushToTargets(
     targetSubs,
     {
@@ -12995,6 +13416,15 @@ async function sendOrderWebPushToCustomer(order, stageLabel, opts) {
     ...sent === 0 && total > 0 ? { warning: "Order alert could not be delivered to the customer\u2019s browser." } : {}
   };
 }
+function buildOrderWebPushLogEntry(stageLabel, pushResult) {
+  const details = pushResult.sent > 0 ? `Sent "${stageLabel}" Web Push to ${pushResult.sent}/${pushResult.total} subscribed device(s).` : pushResult.warning ? `"${stageLabel}" Web Push skipped \u2014 ${pushResult.warning}` : `"${stageLabel}" Web Push not delivered (no active customer browser subscription).`;
+  return {
+    id: `log-${Date.now()}-${crypto2.randomBytes(2).toString("hex")}`,
+    timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+    action: pushResult.sent > 0 ? "Customer Web Push Sent" : "Customer Web Push Skipped",
+    details
+  };
+}
 function extractSocialLinksFromSettingsRow(row) {
   const waFallback = normalizeWhatsAppHandleDigits(row.whatsapp_number) || "919876543210";
   const colVal = row.social_links && typeof row.social_links === "object" ? row.social_links : null;
@@ -13011,7 +13441,10 @@ function extractStoreFooterInfoFromSettingsRow(row) {
   const stateMap = row && row.delivery_state_prices && typeof row.delivery_state_prices === "object" ? row.delivery_state_prices : {};
   const embeddedVal = stateMap.__storeFooterInfo && typeof stateMap.__storeFooterInfo === "object" ? stateMap.__storeFooterInfo : null;
   if (embeddedVal) {
-    return sanitizeStoreFooterInfo(embeddedVal);
+    const sanitized = sanitizeStoreFooterInfo(embeddedVal);
+    if (hasAnyStoreFooterInfo(sanitized)) {
+      return sanitized;
+    }
   }
   return readStoreFooterInfoFallbackFile();
 }
@@ -13035,6 +13468,7 @@ var productsGstCategoryColumnSupported = true;
 var productsHsnCodeColumnSupported = true;
 var productsCostPriceColumnSupported = true;
 var productsCostGstModeColumnSupported = true;
+var productsWeightGramsColumnSupported = true;
 var gstCategoriesTableSupported = true;
 function getProductColumns(kind) {
   const cols = [
@@ -13125,6 +13559,10 @@ function detectAndDisableUnsupportedProductColumn(err) {
     productsCostGstModeColumnSupported = false;
     changed = true;
   }
+  if (productsWeightGramsColumnSupported && isMissingColumnNamedError(err, "weight_grams")) {
+    productsWeightGramsColumnSupported = false;
+    changed = true;
+  }
   return changed;
 }
 function stripUnsupportedProductFields(row) {
@@ -13163,6 +13601,9 @@ function stripUnsupportedProductFields(row) {
   }
   if (!productsCostGstModeColumnSupported) {
     delete next.cost_gst_mode;
+  }
+  if (!productsWeightGramsColumnSupported) {
+    delete next.weight_grams;
   }
   return next;
 }
@@ -13286,6 +13727,62 @@ async function persistFallbackProductGstUpdates(updates) {
     console.warn("[Products] Fallback GST map update skipped:", err instanceof Error ? err.message : err);
   }
 }
+var latestFallbackProductWeightsMap = {};
+function extractFallbackProductWeightsMap(settingsRow) {
+  const out = {};
+  const stateMap = settingsRow && settingsRow.delivery_state_prices && typeof settingsRow.delivery_state_prices === "object" ? settingsRow.delivery_state_prices : {};
+  const rawMap = stateMap.__productWeightsMap;
+  if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) {
+    latestFallbackProductWeightsMap = out;
+    return out;
+  }
+  Object.entries(rawMap).forEach(([pid, val]) => {
+    const num = Number(val);
+    if (pid && Number.isFinite(num) && num > 0) {
+      out[pid] = Math.min(1e5, Math.round(num));
+    }
+  });
+  latestFallbackProductWeightsMap = out;
+  return out;
+}
+async function persistFallbackProductWeightsUpdates(updates) {
+  if (!supabaseAdmin) return;
+  const entries = Object.entries(updates);
+  if (entries.length === 0) return;
+  try {
+    const settingsRow = await fetchStoreSettingsRow(supabaseAdmin, "admin");
+    const existingMap = settingsRow.delivery_state_prices && typeof settingsRow.delivery_state_prices === "object" ? { ...settingsRow.delivery_state_prices } : {};
+    const nextFb = { ...extractFallbackProductWeightsMap(settingsRow) };
+    let changed = false;
+    for (const [pid, weightVal] of entries) {
+      const cleanPid = String(pid || "").trim();
+      if (!cleanPid) continue;
+      const num = weightVal !== null ? Math.min(1e5, Math.round(Number(weightVal) || 0)) : 0;
+      if (num > 0) {
+        if (nextFb[cleanPid] !== num) {
+          nextFb[cleanPid] = num;
+          changed = true;
+        }
+      } else if (nextFb[cleanPid] !== void 0) {
+        delete nextFb[cleanPid];
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    if (Object.keys(nextFb).length > 0) {
+      existingMap.__productWeightsMap = nextFb;
+    } else {
+      delete existingMap.__productWeightsMap;
+    }
+    latestFallbackProductWeightsMap = nextFb;
+    const { error: fbUpdateErr } = await supabaseAdmin.from("store_settings").update({ delivery_state_prices: existingMap, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("id", "default");
+    if (fbUpdateErr) {
+      console.warn("[Products] Fallback weights map save warning:", fbUpdateErr.message);
+    }
+  } catch (err) {
+    console.warn("[Products] Fallback weights map update skipped:", err instanceof Error ? err.message : err);
+  }
+}
 function mergeFallbackProductImagesRow(row, fallbackMap, fallbackColorVariantsMap, fallbackOfferZoneSet, fallbackSareeAttrsMap, fallbackGstMap) {
   const pid = String(row.id || "").trim();
   const primary = String(row.image_url || "").trim();
@@ -13337,6 +13834,11 @@ function mergeFallbackProductImagesRow(row, fallbackMap, fallbackColorVariantsMa
     if ((!nextRow.hsn_code || String(nextRow.hsn_code).trim() === "") && fbGst.hsn_code) {
       nextRow = { ...nextRow, hsn_code: fbGst.hsn_code };
     }
+  }
+  const activeWeight = pid ? latestFallbackProductWeightsMap[pid] : void 0;
+  const currentWeightNum = Number(nextRow.weight_grams ?? nextRow.weightGrams);
+  if ((!Number.isFinite(currentWeightNum) || currentWeightNum <= 0) && activeWeight && activeWeight > 0) {
+    nextRow = { ...nextRow, weight_grams: activeWeight };
   }
   return nextRow;
 }
@@ -14770,7 +15272,10 @@ function createApiApp() {
       settings: {
         ...data.settings || {},
         sellerTaxProfile: data.settings && data.settings.sellerTaxProfile ? data.settings.sellerTaxProfile : { ...DEFAULT_SELLER_TAX_PROFILE },
-        storeFooterInfo: data.settings && data.settings.storeFooterInfo ? sanitizeStoreFooterInfo(data.settings.storeFooterInfo) : readStoreFooterInfoFallbackFile(),
+        storeFooterInfo: (() => {
+          const candidate = data.settings && data.settings.storeFooterInfo ? sanitizeStoreFooterInfo(data.settings.storeFooterInfo) : null;
+          return hasAnyStoreFooterInfo(candidate) ? candidate : readStoreFooterInfoFallbackFile();
+        })(),
         storePolicies: data.settings && data.settings.storePolicies ? sanitizeStorePolicies(data.settings.storePolicies) : readStorePoliciesFallbackFile(),
         shippingGstRule: normalizeShippingGstRule(
           data.settings && data.settings.shippingGstRule
@@ -15603,6 +16108,7 @@ function createApiApp() {
       const fallbackOfferZoneSet = extractFallbackOfferZoneSet(settingsRow);
       const fallbackSareeAttrsMap = extractFallbackSareeAttrsMap(settingsRow);
       const fallbackGstMap = extractFallbackProductGstMap(settingsRow);
+      extractFallbackProductWeightsMap(settingsRow);
       const youtubeShorts = extractYoutubeShortsFromSettingsRow(settingsRow);
       const homeBanners = extractHomeBannersFromSettingsRow(settingsRow);
       const prodRows = productsRes.data || [];
@@ -15727,6 +16233,7 @@ function createApiApp() {
           sellerTaxProfile: extractSellerTaxProfileFromSettingsRow(settingsRow),
           shippingGstRule: extractShippingGstRuleFromSettingsRow(settingsRow),
           packagingCharges: extractPackagingChargesFromSettingsRow(settingsRow),
+          shippingPackagingRules: (await loadShippingPackagingRulesFromDb()).rules,
           deliveryCharges: {
             defaultPrice: Math.max(0, Number(settingsRow.delivery_default_price) || 0),
             statePrices: extractCleanStatePrices(settingsRow.delivery_state_prices)
@@ -15806,6 +16313,7 @@ function createApiApp() {
       const fallbackCostPricesMap = extractFallbackProductCostPricesMap(settingsRow);
       const fallbackCostGstModesMap = extractFallbackProductCostGstModeMap(settingsRow);
       const fallbackGstMap = extractFallbackProductGstMap(settingsRow);
+      extractFallbackProductWeightsMap(settingsRow);
       const prodRows = productsRes.data || [];
       const orderRows = ordersRes.data || [];
       const prodTotal = productsRes.count ?? prodRows.length;
@@ -16474,6 +16982,22 @@ function createApiApp() {
       res.status(500).json({ error: "Could not remove customer push subscription." });
     }
   });
+  function isPgReachabilityFailure(diag) {
+    const lower = diag.rawMessage.toLowerCase();
+    return diag.code === "ECONNREFUSED" || diag.code === "ENOTFOUND" || diag.code === "ETIMEDOUT" || diag.code === "57P03" || lower.includes("econnrefused") || lower.includes("connection terminated") || lower.includes("timeout");
+  }
+  async function getStoreSnapshotForReadFallback() {
+    if (storeBootstrapCache?.data?.products) return storeBootstrapCache;
+    if (lastGoodStoreBootstrapCache?.data?.products) return lastGoodStoreBootstrapCache;
+    if (isR2Configured()) {
+      try {
+        const fromR2 = await tryLoadStoreBootstrapFromR2();
+        if (fromR2?.data?.products) return fromR2;
+      } catch {
+      }
+    }
+    return null;
+  }
   app.get("/api/store/products", async (req, res) => {
     if (!supabaseAdmin) {
       res.json({ supabaseConfigured: false, version: storeVersion, products: [], pagination: { page: 1, limit: 18, total: 0, hasMore: false } });
@@ -16594,8 +17118,48 @@ function createApiApp() {
       );
     } catch (err) {
       const diag = getSupabaseDiagnostic(err);
+      if (isPgReachabilityFailure(diag)) {
+        const snapshot = await getStoreSnapshotForReadFallback();
+        if (snapshot) {
+          const { page, limit, from, to } = parsePaginationParams(
+            req.query,
+            18,
+            MAX_PAGE_LIMIT
+          );
+          const rawCat = String(req.query.category || "").trim().toLowerCase();
+          const category = rawCat === "saree" || rawCat === "blouse" ? rawCat : "";
+          const subcategory = String(req.query.subcategory || "").trim().toLowerCase();
+          const search = String(req.query.search || "").trim().replace(/[,%()]/g, " ").toLowerCase();
+          const onlyOfferZone = req.query.offer_zone === "1" || req.query.offer === "1";
+          const filtered = snapshot.data.products.filter((p) => {
+            if (category && String(p.category || "").toLowerCase() !== category) return false;
+            if (subcategory && String(p.subcategory || "").toLowerCase() !== subcategory) return false;
+            if (onlyOfferZone && !p.offer_zone) return false;
+            if (search) {
+              const hay = `${p.title || ""} ${p.sku || ""} ${p.fabric || ""} ${p.subcategory || ""}`.toLowerCase();
+              if (!hay.includes(search)) return false;
+            }
+            return true;
+          });
+          const sliced = filtered.slice(from, to + 1);
+          const payloadJson = JSON.stringify({
+            supabaseConfigured: true,
+            version: snapshot.version,
+            products: sliced,
+            pagination: {
+              page,
+              limit,
+              total: filtered.length,
+              hasMore: from + sliced.length < filtered.length
+            }
+          });
+          const etag = `W/"store-prods-snap-${snapshot.version}-${computeShortPayloadHash(payloadJson)}"`;
+          sendCachedJsonWithEtag(req, res, etag, payloadJson, PUBLIC_CDN_CACHE_CONTROL);
+          return;
+        }
+      }
       console.warn(`[Storefront Products] Query error: ${diag.friendlyMessage}`);
-      res.status(500).json({ error: "Could not load products." });
+      res.status(isPgReachabilityFailure(diag) ? 503 : 500).json({ error: "Could not load products." });
     }
   });
   app.get("/api/store/products/:idOrSku", async (req, res) => {
@@ -16688,8 +17252,29 @@ function createApiApp() {
       );
     } catch (err) {
       const diag = getSupabaseDiagnostic(err);
+      if (isPgReachabilityFailure(diag)) {
+        const snapshot = await getStoreSnapshotForReadFallback();
+        if (snapshot) {
+          const idOrSku = String(req.params.idOrSku || "").trim().slice(0, 100);
+          const match = snapshot.data.products.find(
+            (p) => p.id === idOrSku || String(p.sku || "").toLowerCase() === idOrSku.toLowerCase()
+          );
+          if (!match) {
+            res.status(404).json({ error: "Product not found." });
+            return;
+          }
+          const payloadJson = JSON.stringify({
+            supabaseConfigured: true,
+            version: snapshot.version,
+            product: match
+          });
+          const etag = `W/"store-prod-snap-${snapshot.version}-${match.id}-${computeShortPayloadHash(payloadJson)}"`;
+          sendCachedJsonWithEtag(req, res, etag, payloadJson, PUBLIC_CDN_CACHE_CONTROL);
+          return;
+        }
+      }
       console.warn(`[Storefront Product Detail] Query error: ${diag.friendlyMessage}`);
-      res.status(500).json({ error: "Could not load product." });
+      res.status(isPgReachabilityFailure(diag) ? 503 : 500).json({ error: "Could not load product." });
     }
   });
   async function fetchStoreProductShareSummary(idOrSku) {
@@ -17044,7 +17629,7 @@ function createApiApp() {
           tag: `oos-transition:${savedProduct.id}:${nextQty}`,
           productId: savedProduct.id,
           taskType: "product_restock",
-          url: `/admin.html?productId=${encodeURIComponent(savedProduct.id)}#inventory`
+          url: `/admin?productId=${encodeURIComponent(savedProduct.id)}#inventory`
         }).catch(() => {
         });
       } else if (plan.prevStockQty > 1 && nextQty === 1) {
@@ -17057,7 +17642,7 @@ function createApiApp() {
           tag: `low-transition:${savedProduct.id}:${nextQty}`,
           productId: savedProduct.id,
           taskType: "product_restock",
-          url: `/admin.html?productId=${encodeURIComponent(savedProduct.id)}#inventory`
+          url: `/admin?productId=${encodeURIComponent(savedProduct.id)}#inventory`
         }).catch(() => {
         });
       }
@@ -17228,7 +17813,7 @@ function createApiApp() {
         tag: `paid-order:${clientOrder.id}`,
         orderId: clientOrder.id,
         taskType: "order_review",
-        url: `/admin.html?orderId=${encodeURIComponent(clientOrder.id)}#orders`
+        url: `/admin?orderId=${encodeURIComponent(clientOrder.id)}#staff-buckets`
       }).catch((pushErr) => {
         console.warn("Web push paid notification failed:", pushErr);
       }),
@@ -17283,42 +17868,63 @@ function createApiApp() {
       };
       let gstCategories = [...DEFAULT_GST_CATEGORIES];
       const productMap = /* @__PURE__ */ new Map();
+      let usingDbFallback = !supabaseAdmin;
       if (supabaseAdmin) {
-        const now = Date.now();
-        const warmSettings = rawSettingsCache && now - rawSettingsCache.cachedAt < ORDER_LOOKUP_CACHE_TTL_MS && rawSettingsCache.row.delivery_state_prices !== void 0 ? rawSettingsCache.row : null;
-        const fetchProds = async () => {
-          if (requestedProductIds.length === 0) return [];
-          let q = await supabaseAdmin.from("products").select(getProductColumns("list")).in("id", requestedProductIds).limit(MAX_PAGE_LIMIT);
-          for (let attempt = 0; attempt < 5 && q.error && detectAndDisableUnsupportedProductColumn(q.error); attempt += 1) {
-            q = await supabaseAdmin.from("products").select(getProductColumns("list")).in("id", requestedProductIds).limit(MAX_PAGE_LIMIT);
+        try {
+          const now = Date.now();
+          const warmSettings = rawSettingsCache && now - rawSettingsCache.cachedAt < ORDER_LOOKUP_CACHE_TTL_MS && rawSettingsCache.row.delivery_state_prices !== void 0 ? rawSettingsCache.row : null;
+          const fetchProds = async () => {
+            if (requestedProductIds.length === 0) return [];
+            let q = await supabaseAdmin.from("products").select(getProductColumns("list")).in("id", requestedProductIds).limit(MAX_PAGE_LIMIT);
+            for (let attempt = 0; attempt < 5 && q.error && detectAndDisableUnsupportedProductColumn(q.error); attempt += 1) {
+              q = await supabaseAdmin.from("products").select(getProductColumns("list")).in("id", requestedProductIds).limit(MAX_PAGE_LIMIT);
+            }
+            if (q.error) throw q.error;
+            return q.data || [];
+          };
+          const [freshRows, fetchedSettings, fetchedGstCats] = await Promise.all([
+            fetchProds(),
+            warmSettings ? Promise.resolve(warmSettings) : fetchStoreSettingsRow(supabaseAdmin, "public"),
+            fetchGstCategories(supabaseAdmin)
+          ]);
+          settingsRow = fetchedSettings || settingsRow;
+          gstCategories = fetchedGstCats;
+          const fallbackImagesMap = extractFallbackProductImagesMap(settingsRow);
+          const fallbackColorVariantsMap = extractFallbackProductColorVariantsMap(settingsRow);
+          const fallbackOfferZoneSet = extractFallbackOfferZoneSet(settingsRow);
+          const fallbackSareeAttrsMap = extractFallbackSareeAttrsMap(settingsRow);
+          const fallbackGstMap = extractFallbackProductGstMap(settingsRow);
+          extractFallbackProductWeightsMap(settingsRow);
+          freshRows.forEach((row) => {
+            const mergedRow = mergeFallbackProductImagesRow(
+              row,
+              fallbackImagesMap,
+              fallbackColorVariantsMap,
+              fallbackOfferZoneSet,
+              fallbackSareeAttrsMap,
+              fallbackGstMap
+            );
+            const norm = normalizeServerProduct(mergedRow);
+            productMap.set(norm.id, norm);
+          });
+        } catch (dbErr) {
+          const diag = getSupabaseDiagnostic(dbErr);
+          if (!isPgReachabilityFailure(diag)) {
+            throw dbErr;
           }
-          if (q.error) throw q.error;
-          return q.data || [];
-        };
-        const [freshRows, fetchedSettings, fetchedGstCats] = await Promise.all([
-          fetchProds(),
-          warmSettings ? Promise.resolve(warmSettings) : fetchStoreSettingsRow(supabaseAdmin, "public"),
-          fetchGstCategories(supabaseAdmin)
-        ]);
-        settingsRow = fetchedSettings || settingsRow;
-        gstCategories = fetchedGstCats;
-        const fallbackImagesMap = extractFallbackProductImagesMap(settingsRow);
-        const fallbackColorVariantsMap = extractFallbackProductColorVariantsMap(settingsRow);
-        const fallbackOfferZoneSet = extractFallbackOfferZoneSet(settingsRow);
-        const fallbackSareeAttrsMap = extractFallbackSareeAttrsMap(settingsRow);
-        const fallbackGstMap = extractFallbackProductGstMap(settingsRow);
-        freshRows.forEach((row) => {
-          const mergedRow = mergeFallbackProductImagesRow(
-            row,
-            fallbackImagesMap,
-            fallbackColorVariantsMap,
-            fallbackOfferZoneSet,
-            fallbackSareeAttrsMap,
-            fallbackGstMap
+          usingDbFallback = true;
+          console.warn(
+            `[GST Calculate] PostgreSQL unreachable (${diag.rawMessage}); using fallback estimate.`
           );
-          const norm = normalizeServerProduct(mergedRow);
-          productMap.set(norm.id, norm);
-        });
+          const snapshot = await getStoreSnapshotForReadFallback();
+          if (snapshot?.data?.gstCategories?.length) {
+            gstCategories = snapshot.data.gstCategories;
+          }
+          DEFAULT_FALLBACK_PRODUCTS.forEach((raw) => {
+            const norm = normalizeServerProduct(raw);
+            productMap.set(norm.id, norm);
+          });
+        }
       } else {
         DEFAULT_FALLBACK_PRODUCTS.forEach((raw) => {
           const norm = normalizeServerProduct(raw);
@@ -17326,8 +17932,8 @@ function createApiApp() {
         });
       }
       const sellerTaxProfile = extractSellerTaxProfileFromSettingsRow(settingsRow);
-      const shippingGstRule = supabaseAdmin ? extractShippingGstRuleFromSettingsRow(settingsRow) : latestKnownShippingGstRule;
-      const packagingCharges = supabaseAdmin ? extractPackagingChargesFromSettingsRow(settingsRow) : latestKnownPackagingCharges;
+      const shippingGstRule = usingDbFallback ? latestKnownShippingGstRule : extractShippingGstRuleFromSettingsRow(settingsRow);
+      const packagingCharges = usingDbFallback ? latestKnownPackagingCharges : extractPackagingChargesFromSettingsRow(settingsRow);
       const effectiveShippingState = canonicalState || sellerTaxProfile.state || SELLER_DEFAULT_STATE;
       const isEstimate = !canonicalState;
       const calcItems = [];
@@ -17355,7 +17961,7 @@ function createApiApp() {
             gstCategoryId: prod.gst_category_id,
             hsnCode: prod.hsn_code
           });
-        } else if (!supabaseAdmin) {
+        } else if (usingDbFallback) {
           const fallbackCategory = String(rec.category || "blouse").toLowerCase() === "saree" ? "saree" : "blouse";
           const rawUnit = Number(rec.unitPrice ?? rec.inclusiveUnitPrice ?? rec.price ?? 0);
           if (!Number.isFinite(rawUnit) || rawUnit <= 0) {
@@ -17391,7 +17997,7 @@ function createApiApp() {
         const estRate = Number(statePrices[effectiveShippingState]);
         deliveryCharge = Number.isFinite(estRate) && estRate >= 0 ? Math.round(estRate) : defaultRate;
       }
-      if (!supabaseAdmin && body.deliveryCharge !== void 0) {
+      if (usingDbFallback && body.deliveryCharge !== void 0) {
         const clientDelivery = Number(body.deliveryCharge);
         if (Number.isFinite(clientDelivery) && clientDelivery >= 0 && clientDelivery <= 5e4) {
           deliveryCharge = Math.round(clientDelivery * 100) / 100;
@@ -17400,8 +18006,35 @@ function createApiApp() {
       const customerBusinessName = String(body.customerBusinessName || "").trim().slice(0, 120);
       const customerBillingAddress = String(body.customerBillingAddress || "").trim().slice(0, 300);
       const totalCalcUnits = calcItems.reduce((sum, it) => sum + Math.max(1, Number(it.quantity) || 1), 0);
+      const totalWeightGrams = rawItems.reduce((sum, rawIt) => {
+        const rec = rawIt && typeof rawIt === "object" ? rawIt : {};
+        const prodId = String(rec.id || rec.productId || "").trim();
+        const qty = Math.max(1, Math.min(99, Math.floor(Number(rec.quantity ?? rec.qty) || 1)));
+        const prod = prodId ? productMap.get(prodId) : void 0;
+        const unitGrams = prod ? Math.max(0, Math.round(Number(prod.weight_grams) || 0)) : usingDbFallback ? Math.max(0, Math.round(Number(rec.weight_grams ?? rec.weightGrams) || 0)) : 0;
+        return sum + unitGrams * qty;
+      }, 0);
+      const itemsSubtotalInclusive = calcItems.reduce(
+        (sum, it) => sum + Math.max(0, Number(it.inclusiveUnitPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
+        0
+      );
       let packagingCharge = computePackagingChargeAmount(packagingCharges, totalCalcUnits);
-      if (!supabaseAdmin && body.packagingCharge !== void 0) {
+      let shippingCalculation = null;
+      const loadedShippingRules = await loadShippingPackagingRulesFromDb().catch(() => ({
+        rules: DEFAULT_SHIPPING_PACKAGING_RULES,
+        source: "default"
+      }));
+      if (loadedShippingRules.rules.isActive && totalWeightGrams > 0) {
+        shippingCalculation = calculateShippingAndPackaging(loadedShippingRules.rules, {
+          destinationState: effectiveShippingState,
+          totalWeightKg: totalWeightGrams / 1e3,
+          cartSubtotalPaise: Math.round(itemsSubtotalInclusive * 100),
+          totalItemsCount: totalCalcUnits
+        });
+        const split = toInclusiveRupeeSplit(shippingCalculation);
+        deliveryCharge = split.deliveryCharge;
+        packagingCharge = split.packagingCharge;
+      } else if (usingDbFallback && body.packagingCharge !== void 0) {
         const clientPkg = Number(body.packagingCharge);
         if (Number.isFinite(clientPkg) && clientPkg >= 0 && clientPkg <= 5e4) {
           packagingCharge = Math.round(clientPkg * 100) / 100;
@@ -17426,11 +18059,23 @@ function createApiApp() {
         sellerTaxProfile,
         shippingGstRule,
         packagingCharges,
+        shippingPackagingRules: loadedShippingRules.rules,
+        totalWeightGrams,
+        shippingCalculation,
         gstCategories,
         ...breakdown
       });
     } catch (err) {
-      console.error("GST calculation failed:", err);
+      const diag = getSupabaseDiagnostic(err);
+      if (isPgReachabilityFailure(diag)) {
+        console.warn(`[GST Calculate] Database unavailable: ${diag.rawMessage}`);
+        res.status(503).json({
+          error: diag.friendlyMessage || "Database is currently unavailable. Please try again shortly.",
+          code: "DB_UNAVAILABLE"
+        });
+        return;
+      }
+      console.error(`GST calculation failed: ${diag.rawMessage}`);
       res.status(500).json({ error: "Could not compute GST breakdown right now." });
     }
   });
@@ -17905,6 +18550,7 @@ function createApiApp() {
       const fallbackOfferZoneSet = extractFallbackOfferZoneSet(settingsRow);
       const fallbackSareeAttrsMap = extractFallbackSareeAttrsMap(settingsRow);
       const fallbackGstMap = extractFallbackProductGstMap(settingsRow);
+      extractFallbackProductWeightsMap(settingsRow);
       const cachedProductById = /* @__PURE__ */ new Map();
       (storeBootstrapCache?.data.products || adminBootstrapCache?.data.products || []).forEach((p) => {
         cachedProductById.set(p.id, p);
@@ -17976,6 +18622,7 @@ function createApiApp() {
           lineTotal,
           gstCategoryId: prod.gst_category_id,
           hsnCode: prod.hsn_code,
+          weight_grams: Math.max(0, Math.round(Number(prod.weight_grams) || 0)),
           image_url: primaryProdImg && !primaryProdImg.startsWith("data:") ? primaryProdImg : ""
         });
       }
@@ -18023,11 +18670,30 @@ function createApiApp() {
       const statePrices = settingsRow.delivery_state_prices && typeof settingsRow.delivery_state_prices === "object" ? settingsRow.delivery_state_prices : {};
       const stateRate = Number(statePrices[deliveryState]);
       const defaultRate = Math.max(0, Number(settingsRow.delivery_default_price) || 0);
-      const deliveryCharge = Number.isFinite(stateRate) && stateRate >= 0 ? Math.round(stateRate) : defaultRate;
+      let deliveryCharge = Number.isFinite(stateRate) && stateRate >= 0 ? Math.round(stateRate) : defaultRate;
       const sellerTaxProfile = extractSellerTaxProfileFromSettingsRow(settingsRow);
       const shippingGstRule = extractShippingGstRuleFromSettingsRow(settingsRow);
       const packagingCharges = extractPackagingChargesFromSettingsRow(settingsRow);
-      const packagingCharge = computePackagingChargeAmount(packagingCharges, totalUnits);
+      let packagingCharge = computePackagingChargeAmount(packagingCharges, totalUnits);
+      const totalOrderWeightGrams = validatedItems.reduce(
+        (sum, vi) => sum + Math.max(0, Math.round(Number(vi.weight_grams) || 0)) * Math.max(1, Number(vi.quantity) || 1),
+        0
+      );
+      const loadedShippingRules = await loadShippingPackagingRulesFromDb().catch(() => ({
+        rules: DEFAULT_SHIPPING_PACKAGING_RULES,
+        source: "default"
+      }));
+      if (loadedShippingRules.rules.isActive && totalOrderWeightGrams > 0) {
+        const weightCalc = calculateShippingAndPackaging(loadedShippingRules.rules, {
+          destinationState: deliveryState,
+          totalWeightKg: totalOrderWeightGrams / 1e3,
+          cartSubtotalPaise: Math.round(itemsSubtotal * 100),
+          totalItemsCount: totalUnits
+        });
+        const split = toInclusiveRupeeSplit(weightCalc);
+        deliveryCharge = split.deliveryCharge;
+        packagingCharge = split.packagingCharge;
+      }
       const combinedDeliveryPackaging = Number((deliveryCharge + packagingCharge).toFixed(2));
       const gstBreakdown = calculateGstOrderBreakdown({
         items: validatedItems.map((vi) => ({
@@ -18395,6 +19061,14 @@ function createApiApp() {
       });
     } catch (err) {
       const diag = getSupabaseDiagnostic(err);
+      if (isPgReachabilityFailure(diag)) {
+        console.warn(`Razorpay order creation skipped \u2014 database unreachable: ${diag.rawMessage}`);
+        res.status(503).json({
+          error: "Database is currently unavailable. Please start PostgreSQL (or connect a reachable database) before placing an order.",
+          code: "DB_UNAVAILABLE"
+        });
+        return;
+      }
       console.error(`Razorpay order creation failed: ${diag.rawMessage}`);
       res.status(500).json({ error: diag.friendlyMessage || "Could not initiate payment. Please try again." });
     }
@@ -20276,8 +20950,8 @@ function createApiApp() {
       const prevStatus = String(existingRow.order_status || "").trim();
       const statusChanged = prevStatus !== nextStatus;
       let customerPushNotification = null;
-      if (statusChanged && req.body?.notifyCustomerPush === true) {
-        const stageLabel = nextStatus === "Confirmed" ? "Confirmed and Paid" : nextStatus === "Dispatched" ? "Dispatched" : nextStatus === "Cancelled" ? "Cancelled" : null;
+      if (statusChanged && req.body?.notifyCustomerPush !== false) {
+        const stageLabel = nextStatus === "Paid" || nextStatus === "Confirmed" ? "Confirmed and Paid" : nextStatus === "Shipped" || nextStatus === "Dispatched" ? "Dispatched" : nextStatus === "Cancelled" ? "Cancelled" : null;
         if (stageLabel) {
           customerPushNotification = await sendOrderWebPushToCustomer(clientOrder, stageLabel, {
             paymentMode: String(clientOrder.paymentMode || "")
@@ -20285,6 +20959,12 @@ function createApiApp() {
             console.warn("[CustomerPush] Staff order update push failed:", pushErr);
             return { sent: 0, total: 0, warning: "Could not send customer browser notification." };
           });
+          const withPushLog = [
+            ...nextLog,
+            buildOrderWebPushLogEntry(stageLabel, customerPushNotification)
+          ].slice(-120);
+          clientOrder.activityLog = withPushLog;
+          await supabaseAdmin.from("orders").update({ activity_log: withPushLog }).eq("id", orderId).then(() => void 0, () => void 0);
         }
       }
       adminVersion += 1;
@@ -22420,7 +23100,7 @@ function createApiApp() {
           res.status(200).type("text/html; charset=utf-8").send(
             renderGoogleOAuthCallbackHtml(
               { type: "OAUTH_AUTH_ERROR", role: "admin", error: msg },
-              "/admin-login.html",
+              "/admin-login",
               msg
             )
           );
@@ -22445,7 +23125,7 @@ function createApiApp() {
         res.status(200).type("text/html; charset=utf-8").send(
           renderGoogleOAuthCallbackHtml(
             { type: "OAUTH_AUTH_SUCCESS", role: "admin", username: match.username, handoffCode: handoffCode2 },
-            "/admin.html",
+            "/admin",
             "Signed in. Returning to console..."
           )
         );
@@ -22461,7 +23141,7 @@ function createApiApp() {
           res.status(200).type("text/html; charset=utf-8").send(
             renderGoogleOAuthCallbackHtml(
               { type: "OAUTH_AUTH_ERROR", role: "staff", error: msg },
-              "/staff-login.html",
+              "/staff-login",
               msg
             )
           );
@@ -22472,7 +23152,7 @@ function createApiApp() {
           res.status(200).type("text/html; charset=utf-8").send(
             renderGoogleOAuthCallbackHtml(
               { type: "OAUTH_AUTH_ERROR", role: "staff", error: msg },
-              "/staff-login.html",
+              "/staff-login",
               msg
             )
           );
@@ -22496,7 +23176,7 @@ function createApiApp() {
         res.status(200).type("text/html; charset=utf-8").send(
           renderGoogleOAuthCallbackHtml(
             { type: "OAUTH_AUTH_SUCCESS", role: "staff", username: match.username, handoffCode: handoffCode2 },
-            "/admin.html?portal=staff",
+            "/admin?portal=staff",
             "Signed in. Opening staff portal..."
           )
         );
@@ -22524,7 +23204,7 @@ function createApiApp() {
               handoffCode: handoffCode2,
               profile: { email: googleEmail, name: googleName, picture: googlePicture }
             },
-            "/customer-login.html?tab=register",
+            "/customer-login?tab=register",
             "Existing Google account verified. Returning to registration..."
           )
         );
@@ -22560,7 +23240,7 @@ function createApiApp() {
         res.status(200).type("text/html; charset=utf-8").send(
           renderGoogleOAuthCallbackHtml(
             { type: "OAUTH_AUTH_SUCCESS", role: "customer", customerId: custMatch.id, handoffCode: handoffCode2 },
-            "/my-account.html",
+            "/my-account",
             "Signed in. Opening My Account..."
           )
         );
@@ -22587,7 +23267,7 @@ function createApiApp() {
             handoffCode,
             profile: { email: googleEmail, name: googleName, picture: googlePicture }
           },
-          "/customer-login.html?tab=register",
+          "/customer-login?tab=register",
           "Google account verified. Please complete your registration."
         )
       );
@@ -24279,6 +24959,10 @@ function createApiApp() {
         });
         rawSettingsCache = null;
       }
+      if (!productsWeightGramsColumnSupported && normalized.weight_grams > 0) {
+        await persistFallbackProductWeightsUpdates({ [normalized.id]: normalized.weight_grams });
+        rawSettingsCache = null;
+      }
       await syncProductImagesTable(normalized.id, normalized.images);
       const isNewHidden = body.hidden === true || body.published === false;
       if (isNewHidden) {
@@ -24303,7 +24987,8 @@ function createApiApp() {
         ...!productsGstCategoryColumnSupported ? { gst_category_id: normalized.gst_category_id } : {},
         ...!productsHsnCodeColumnSupported ? { hsn_code: normalized.hsn_code } : {},
         ...!productsCostPriceColumnSupported ? { cost_price: normalized.cost_price } : {},
-        ...!productsCostGstModeColumnSupported ? { cost_gst_mode: normalized.cost_gst_mode } : {}
+        ...!productsCostGstModeColumnSupported ? { cost_gst_mode: normalized.cost_gst_mode } : {},
+        ...!productsWeightGramsColumnSupported ? { weight_grams: normalized.weight_grams } : {}
       });
       const savedProduct = { ...savedBaseProduct, hidden: isNewHidden };
       const updatedMs = toTsMs(insertedRec.updated_at) || toTsMs(insertedRec.created_at);
@@ -24516,6 +25201,7 @@ function createApiApp() {
           ...productsHsnCodeColumnSupported ? { hsn_code: merged.hsn_code } : {},
           ...productsCostPriceColumnSupported ? { cost_price: merged.cost_price } : {},
           ...productsCostGstModeColumnSupported ? { cost_gst_mode: merged.cost_gst_mode } : {},
+          ...productsWeightGramsColumnSupported ? { weight_grams: merged.weight_grams } : {},
           out_of_stock: merged.out_of_stock,
           updated_at: (/* @__PURE__ */ new Date()).toISOString()
         };
@@ -24572,6 +25258,12 @@ function createApiApp() {
           });
           rawSettingsCache = null;
         }
+        if (!productsWeightGramsColumnSupported && (body.weight_grams !== void 0 || body.weightGrams !== void 0)) {
+          await persistFallbackProductWeightsUpdates({
+            [productId]: merged.weight_grams > 0 ? merged.weight_grams : null
+          });
+          rawSettingsCache = null;
+        }
         await syncProductImagesTable(productId, merged.images);
         const savedRec = data;
         const savedBase = normalizeServerProduct({
@@ -24584,7 +25276,8 @@ function createApiApp() {
           ...!productsGstCategoryColumnSupported ? { gst_category_id: merged.gst_category_id } : {},
           ...!productsHsnCodeColumnSupported ? { hsn_code: merged.hsn_code } : {},
           ...!productsCostPriceColumnSupported ? { cost_price: merged.cost_price } : {},
-          ...!productsCostGstModeColumnSupported ? { cost_gst_mode: merged.cost_gst_mode } : {}
+          ...!productsCostGstModeColumnSupported ? { cost_gst_mode: merged.cost_gst_mode } : {},
+          ...!productsWeightGramsColumnSupported ? { weight_grams: merged.weight_grams } : {}
         });
         const settingsForVisCheck = fetchedSettings || fallbackSettingsRow || rawSettingsCache?.row || null;
         const prevProductHidden = cachedExisting && typeof cachedExisting.hidden === "boolean" ? Boolean(cachedExisting.hidden) : settingsForVisCheck ? extractVisibilityFromSettingsRow(settingsForVisCheck).hiddenProducts.includes(productId) : false;
@@ -24677,7 +25370,7 @@ function createApiApp() {
               tag: `oos-transition:${savedProduct.id}:${nextQty}`,
               productId: savedProduct.id,
               taskType: "product_restock",
-              url: `/admin.html?productId=${encodeURIComponent(savedProduct.id)}#inventory`
+              url: `/admin?productId=${encodeURIComponent(savedProduct.id)}#inventory`
             }).catch(() => {
             });
           } else if (prevStockQty > 1 && nextQty === 1) {
@@ -24690,7 +25383,7 @@ function createApiApp() {
               tag: `low-transition:${savedProduct.id}:${nextQty}`,
               productId: savedProduct.id,
               taskType: "product_restock",
-              url: `/admin.html?productId=${encodeURIComponent(savedProduct.id)}#inventory`
+              url: `/admin?productId=${encodeURIComponent(savedProduct.id)}#inventory`
             }).catch(() => {
             });
           }
@@ -25421,6 +26114,12 @@ function createApiApp() {
       const dbUpdate = {};
       if (patch.orderStatus !== void 0) {
         const rawSt = String(patch.orderStatus);
+        if (rawSt === "Refunded" && existingOrderStatus !== "Cancelled" && existingOrderStatus !== "Refunded") {
+          res.status(400).json({
+            error: "Please cancel the order first before initiating a refund."
+          });
+          return;
+        }
         dbUpdate.order_status = rawSt === "Paid" ? "Confirmed" : rawSt;
         if (rawSt === "Paid" && patch.paymentStatus === void 0) {
           dbUpdate.payment_status = "Paid";
@@ -25658,6 +26357,81 @@ function createApiApp() {
           }
           return true;
         });
+      } else {
+        const autoLog = Array.isArray(dbUpdate.activity_log) ? [...dbUpdate.activity_log] : [...existingActivityLog];
+        const prevSt = String(existingMappedOrder?.orderStatus || existingOrderStatus || "").trim();
+        const nextSt = String(dbUpdate.order_status || prevSt).trim();
+        const prevPay = String(existingMappedOrder?.paymentStatus || existingPaymentStatus || "").trim();
+        const nextPay = String(dbUpdate.payment_status || prevPay).trim();
+        const actorTag = `@${actor.username} (${actor.role === "admin" ? "Admin" : "Staff"})`;
+        const pushAuto = (action, details) => {
+          autoLog.push({
+            id: `log-${Date.now()}-${crypto2.randomBytes(2).toString("hex")}`,
+            timestamp: (/* @__PURE__ */ new Date()).toISOString(),
+            action,
+            details
+          });
+        };
+        if (nextSt === "Confirmed" && (prevSt !== "Confirmed" || nextPay === "Paid" && prevPay !== "Paid")) {
+          const modeTxt = String(dbUpdate.payment_mode ?? patch.paymentMode ?? "").trim();
+          const utrTxt = String(dbUpdate.payment_utr ?? patch.paymentUtr ?? "").trim();
+          const bits = [
+            modeTxt ? `Mode: ${modeTxt}` : "",
+            utrTxt ? `Ref: ${utrTxt}` : "",
+            `By ${actorTag}`
+          ].filter(Boolean);
+          pushAuto("Order Confirmed & Paid", bits.join(" \xB7 "));
+        }
+        if (nextSt === "Dispatched" && prevSt !== "Dispatched") {
+          const disp = dbUpdate.dispatch_details && typeof dbUpdate.dispatch_details === "object" ? dbUpdate.dispatch_details : {};
+          const courierTxt = String(disp.courierName || "").trim();
+          const awbTxt = String(disp.awbNumber || "").trim();
+          const bits = [
+            courierTxt ? `Courier: ${courierTxt}` : "",
+            awbTxt ? `AWB: ${awbTxt}` : "",
+            `By ${actorTag}`
+          ].filter(Boolean);
+          pushAuto("Order Dispatched", bits.join(" \xB7 "));
+        } else if (patch.dispatchDetails && prevSt === "Dispatched") {
+          const disp = dbUpdate.dispatch_details && typeof dbUpdate.dispatch_details === "object" ? dbUpdate.dispatch_details : {};
+          const courierTxt = String(disp.courierName || "").trim();
+          const awbTxt = String(disp.awbNumber || "").trim();
+          const bits = [
+            courierTxt ? `Courier: ${courierTxt}` : "",
+            awbTxt ? `AWB: ${awbTxt}` : "",
+            `Updated by ${actorTag}`
+          ].filter(Boolean);
+          pushAuto("Dispatch Details Updated", bits.join(" \xB7 "));
+        }
+        if (nextSt === "Cancelled" && prevSt !== "Cancelled") {
+          const reasonTxt = String(dbUpdate.cancellation_reason ?? patch.cancellationReason ?? "").trim();
+          const bits = [
+            reasonTxt ? `Reason: ${reasonTxt}` : "Cancelled",
+            `By ${actorTag}`
+          ];
+          pushAuto("Order Cancelled", bits.join(" \xB7 "));
+        }
+        if (nextSt === "Refunded" && prevSt !== "Refunded" || wantsRefundPatch && patch.refundDetails && typeof patch.refundDetails === "object") {
+          const rd = dbUpdate.refund_details && typeof dbUpdate.refund_details === "object" ? dbUpdate.refund_details : {};
+          const rAmt = Number(rd.amount || 0);
+          const isPart = rAmt > 0 && isPartialRefundAmount(rAmt, Number(existingMappedOrder?.subtotal || 0));
+          const rReason = String(rd.creditNoteReason || rd.reason || rd.notes || "").trim();
+          const rMode = String(rd.mode || "").trim();
+          const bits = [
+            rAmt > 0 ? `Amount: \u20B9${rAmt.toLocaleString("en-IN")}` : "",
+            rMode ? `Mode: ${rMode}` : "",
+            rReason ? `Reason: ${rReason}` : "",
+            `By ${actorTag}`
+          ].filter(Boolean);
+          pushAuto(isPart ? "Partial Refund Processed" : "Order Refund Processed", bits.join(" \xB7 "));
+        }
+        const manualNote = typeof patch.logNote === "string" ? patch.logNote.trim().slice(0, 500) : "";
+        if (manualNote) {
+          pushAuto("Internal Note", `${manualNote} \xB7 By ${actorTag}`);
+        }
+        if (autoLog.length !== existingActivityLog.length) {
+          dbUpdate.activity_log = autoLog.slice(-120);
+        }
       }
       if (Object.keys(dbUpdate).length === 0) {
         res.json({ ok: true, order: cachedOrder, adminVersion });
@@ -25706,7 +26480,7 @@ function createApiApp() {
         nextPushStage = isPartialRefundForPush ? "Partial Refund Initiated" : "Refund Initiated";
       }
       let customerPushNotification = null;
-      if (nextPushStage && patch.notifyCustomerPush === true) {
+      if (nextPushStage && patch.notifyCustomerPush !== false) {
         customerPushNotification = await sendOrderWebPushToCustomer(clientOrder, nextPushStage, {
           paymentMode: String(clientOrder.paymentMode || ""),
           refundAmount: resolvedRefundAmt
@@ -25714,6 +26488,15 @@ function createApiApp() {
           console.warn("[CustomerPush] Admin order update push failed:", pushErr);
           return { sent: 0, total: 0, warning: "Could not send customer browser notification." };
         });
+        const baseLog = Array.isArray(clientOrder.activityLog) ? [...clientOrder.activityLog] : [];
+        const withPushLog = [
+          ...baseLog,
+          buildOrderWebPushLogEntry(nextPushStage, customerPushNotification)
+        ].slice(-120);
+        clientOrder = { ...clientOrder, activityLog: withPushLog };
+        await executeOrderUpdateWithSchemaFallback(orderId, { activity_log: withPushLog }).catch(
+          () => void 0
+        );
       }
       adminVersion += 1;
       if (adminBootstrapCache) {
@@ -25811,6 +26594,12 @@ function createApiApp() {
         if (mapped.orderStatus === "Refunded" || mapped.paymentStatus === "Refunded" || Boolean(mapped.refundedAt) || Boolean(mapped.refundDetails && mapped.refundDetails.razorpayRefundId)) {
           res.status(409).json({
             error: "A refund has already been initiated/completed for this order."
+          });
+          return;
+        }
+        if (mapped.orderStatus !== "Cancelled") {
+          res.status(400).json({
+            error: "Please cancel the order first before initiating a refund."
           });
           return;
         }
@@ -25969,12 +26758,14 @@ function createApiApp() {
           creditNoteBreakdown,
           notes: creditNoteReason
         };
+        const isPartialRzpRefund = isPartialRefundAmount(refundAmountInr, mapped.subtotal);
+        const refundTypeLabel = isPartialRzpRefund ? "Partial Refund" : "Full Refund";
         const existingLog = Array.isArray(existingRow.activity_log) ? [...existingRow.activity_log] : [];
         existingLog.push({
           id: `log-${Date.now()}-${crypto2.randomBytes(2).toString("hex")}`,
           timestamp: refundedAtIso,
-          action: speedChoice === "instant" ? "Razorpay Instant Refund & GST Credit Note Issued" : "Razorpay Normal Refund & GST Credit Note Issued",
-          details: `Credit Note: ${creditNoteNumber} (${creditNoteReason}) \xB7 Amount: \u20B9${refundAmountInr.toLocaleString("en-IN")} (Items \u20B9${itemsRefunded.toLocaleString("en-IN")} + Delivery \u20B9${deliveryChargeRefunded.toLocaleString("en-IN")}) \xB7 GST Reversed: \u20B9${creditNoteBreakdown.totals.totalGst.toLocaleString("en-IN")} \xB7 Mode: ${modeLabel} \xB7 Speed: ${speedProcessed} \xB7 Ref No: ${refundDetails.refNumber} \xB7 Status: ${refundDetails.razorpayStatus} \xB7 By: ${actor.username}`
+          action: `Razorpay ${speedChoice === "instant" ? "Instant" : "Normal"} ${refundTypeLabel} & GST Credit Note Issued`,
+          details: `Type: ${refundTypeLabel} \xB7 Credit Note: ${creditNoteNumber} (${creditNoteReason}) \xB7 Amount: \u20B9${refundAmountInr.toLocaleString("en-IN")} (Items \u20B9${itemsRefunded.toLocaleString("en-IN")} + Delivery \u20B9${deliveryChargeRefunded.toLocaleString("en-IN")}) \xB7 GST Reversed: \u20B9${creditNoteBreakdown.totals.totalGst.toLocaleString("en-IN")} \xB7 Method: ${modeLabel} \xB7 Speed: ${speedProcessed} \xB7 Ref No: ${refundDetails.refNumber} \xB7 Status: ${refundDetails.razorpayStatus} \xB7 By: ${actor.username}`
         });
         const dbUpdate = {
           order_status: "Refunded",
@@ -26007,17 +26798,24 @@ function createApiApp() {
           activity_log: existingLog
         };
         const clientOrder = mapOrderRowToClient(mergedRow);
-        const prevOrderStatusBeforeRefund = String(existingRow.order_status || "").trim();
         let customerPushNotification = null;
-        if (prevOrderStatusBeforeRefund !== "Refunded" && req.body?.notifyCustomerPush === true) {
-          const isPartialRzpRefund = Boolean(clientOrder.creditNote && clientOrder.creditNote.isPartialRefund) || isPartialRefundAmount(refundAmountInr, clientOrder.subtotal);
-          const stageLabel = isPartialRzpRefund ? "Partial Refund Initiated" : "Refund Initiated";
+        if (req.body?.notifyCustomerPush !== false) {
+          const isPartialRzpRefund2 = Boolean(clientOrder.creditNote && clientOrder.creditNote.isPartialRefund) || isPartialRefundAmount(refundAmountInr, clientOrder.subtotal);
+          const stageLabel = isPartialRzpRefund2 ? "Partial Refund Initiated" : "Refund Initiated";
           customerPushNotification = await sendOrderWebPushToCustomer(clientOrder, stageLabel, {
             refundAmount: refundAmountInr
           }).catch((pushErr) => {
             console.warn("[CustomerPush] Razorpay refund push failed:", pushErr);
             return { sent: 0, total: 0, warning: "Could not send customer browser notification." };
           });
+          const withPushLog = [
+            ...existingLog,
+            buildOrderWebPushLogEntry(stageLabel, customerPushNotification)
+          ].slice(-120);
+          clientOrder.activityLog = withPushLog;
+          await executeOrderUpdateWithSchemaFallback(orderId, { activity_log: withPushLog }).catch(
+            () => void 0
+          );
         }
         adminVersion += 1;
         if (adminBootstrapCache) {
@@ -26661,8 +27459,10 @@ function createApiApp() {
         }
         if (error) throw error;
         if (nextHomeBanners !== null) {
-          const nextBannerImgs = new Set(nextHomeBanners.map((b) => String(b.imageUrl || "").trim()).filter(Boolean));
-          const removedBannerImgs = prevHomeBanners.map((b) => String(b.imageUrl || "").trim()).filter((u) => u && !nextBannerImgs.has(u));
+          const nextBannerImgs = new Set(
+            nextHomeBanners.flatMap((b) => [String(b.imageUrl || "").trim(), String(b.mobileImageUrl || "").trim()]).filter(Boolean)
+          );
+          const removedBannerImgs = prevHomeBanners.flatMap((b) => [String(b.imageUrl || "").trim(), String(b.mobileImageUrl || "").trim()]).filter((u) => u && !nextBannerImgs.has(u));
           if (removedBannerImgs.length > 0) {
             await deleteR2MediaUrlsIfUnused(removedBannerImgs).catch(() => {
             });
@@ -26691,6 +27491,289 @@ function createApiApp() {
       }
     }
   );
+  let cachedShippingPackagingRules = null;
+  let cachedShippingPackagingSource = "default";
+  const isMissingRelationError = (err) => {
+    const rec = err;
+    if (rec?.code === "42P01") return true;
+    return /relation .* does not exist/i.test(String(rec?.message || ""));
+  };
+  async function loadShippingPackagingRulesFromDb() {
+    const pool = getPgPool();
+    if (pool) {
+      try {
+        const ruleRes = await pool.query(
+          `SELECT id, is_active, primary_state, step_weight_kg, inside_state_rate_paise,
+                  outside_state_rate_paise, packaging_enabled, packaging_mode, packaging_amount_paise,
+                  packaging_weight_buffer_enabled, packaging_weight_buffer_kg, gst_rate_percent,
+                  gst_pricing_mode, free_threshold_enabled, free_threshold_min_subtotal_paise,
+                  free_threshold_scope, updated_at
+             FROM public.shipping_packaging_rules
+            WHERE id = $1
+            LIMIT 1`,
+          ["default"]
+        );
+        if (ruleRes.rows.length > 0) {
+          const row = ruleRes.rows[0];
+          const ovRes = await pool.query(
+            `SELECT slab_index, inside_state_price_paise, outside_state_price_paise
+               FROM public.shipping_slab_overrides
+              WHERE rule_id = $1
+              ORDER BY slab_index ASC`,
+            ["default"]
+          );
+          const slabOverrides = ovRes.rows.map((r) => ({
+            slabIndex: Number(r.slab_index),
+            insideStatePricePaise: Number(r.inside_state_price_paise),
+            outsideStatePricePaise: Number(r.outside_state_price_paise)
+          }));
+          const hydrated = {
+            id: String(row.id || "default"),
+            isActive: Boolean(row.is_active),
+            primaryState: String(row.primary_state || "Tamil Nadu"),
+            stepWeightKg: Number(row.step_weight_kg) || 1,
+            insideStateRatePaise: Math.max(0, Math.round(Number(row.inside_state_rate_paise) || 0)),
+            outsideStateRatePaise: Math.max(0, Math.round(Number(row.outside_state_rate_paise) || 0)),
+            slabOverrides,
+            packagingEnabled: Boolean(row.packaging_enabled),
+            packagingMode: row.packaging_mode === "per_slab" || row.packaging_mode === "per_item" ? row.packaging_mode : "flat_per_order",
+            packagingAmountPaise: Math.max(0, Math.round(Number(row.packaging_amount_paise) || 0)),
+            packagingWeightBufferEnabled: Boolean(row.packaging_weight_buffer_enabled),
+            packagingWeightBufferKg: Math.max(0, Number(row.packaging_weight_buffer_kg) || 0),
+            gstRatePercent: Math.max(0, Math.min(100, Number(row.gst_rate_percent) || 0)),
+            gstPricingMode: row.gst_pricing_mode === "exclusive" ? "exclusive" : "inclusive",
+            freeThresholdEnabled: Boolean(row.free_threshold_enabled),
+            freeThresholdMinSubtotalPaise: Math.max(
+              0,
+              Math.round(Number(row.free_threshold_min_subtotal_paise) || 0)
+            ),
+            freeThresholdScope: row.free_threshold_scope === "delivery_only" ? "delivery_only" : "both",
+            updatedAt: row.updated_at ? new Date(String(row.updated_at)).toISOString() : (/* @__PURE__ */ new Date()).toISOString()
+          };
+          cachedShippingPackagingRules = hydrated;
+          cachedShippingPackagingSource = "postgres";
+          return { rules: hydrated, source: "postgres" };
+        }
+      } catch (err) {
+        if (!isMissingRelationError(err)) {
+          console.warn("[ShippingPackaging] PostgreSQL load failed, trying fallback:", err);
+        }
+      }
+    }
+    if (supabaseAdmin) {
+      try {
+        const settingsRow = await fetchStoreSettingsRow(supabaseAdmin, "admin");
+        const stateMap = settingsRow?.delivery_state_prices || {};
+        const embedded = stateMap.__shippingPackagingRules;
+        if (embedded && typeof embedded === "object") {
+          const check = validateShippingPackagingRules(embedded);
+          if (check.ok) {
+            const embeddedObj = embedded;
+            const savedUpdatedAt = typeof embeddedObj.updatedAt === "string" && embeddedObj.updatedAt ? embeddedObj.updatedAt : check.rules.updatedAt;
+            const restored = {
+              ...check.rules,
+              updatedAt: savedUpdatedAt
+            };
+            cachedShippingPackagingRules = restored;
+            cachedShippingPackagingSource = "settings_fallback";
+            return { rules: restored, source: "settings_fallback" };
+          }
+        }
+      } catch (err) {
+        console.warn("[ShippingPackaging] store_settings fallback load failed:", err);
+      }
+    }
+    if (cachedShippingPackagingRules) {
+      return { rules: cachedShippingPackagingRules, source: cachedShippingPackagingSource };
+    }
+    return {
+      rules: { ...DEFAULT_SHIPPING_PACKAGING_RULES },
+      source: "default"
+    };
+  }
+  async function saveShippingPackagingRulesToDb(rules) {
+    const pool = getPgPool();
+    let savedSource = "settings_fallback";
+    if (pool) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `INSERT INTO public.shipping_packaging_rules (
+             id, is_active, primary_state, step_weight_kg, inside_state_rate_paise,
+             outside_state_rate_paise, packaging_enabled, packaging_mode, packaging_amount_paise,
+             packaging_weight_buffer_enabled, packaging_weight_buffer_kg, gst_rate_percent,
+             gst_pricing_mode, free_threshold_enabled, free_threshold_min_subtotal_paise,
+             free_threshold_scope, updated_at
+           )
+           VALUES (
+             $1, $2, $3, $4, $5,
+             $6, $7, $8, $9,
+             $10, $11, $12,
+             $13, $14, $15,
+             $16, $17
+           )
+           ON CONFLICT (id) DO UPDATE SET
+             is_active = EXCLUDED.is_active,
+             primary_state = EXCLUDED.primary_state,
+             step_weight_kg = EXCLUDED.step_weight_kg,
+             inside_state_rate_paise = EXCLUDED.inside_state_rate_paise,
+             outside_state_rate_paise = EXCLUDED.outside_state_rate_paise,
+             packaging_enabled = EXCLUDED.packaging_enabled,
+             packaging_mode = EXCLUDED.packaging_mode,
+             packaging_amount_paise = EXCLUDED.packaging_amount_paise,
+             packaging_weight_buffer_enabled = EXCLUDED.packaging_weight_buffer_enabled,
+             packaging_weight_buffer_kg = EXCLUDED.packaging_weight_buffer_kg,
+             gst_rate_percent = EXCLUDED.gst_rate_percent,
+             gst_pricing_mode = EXCLUDED.gst_pricing_mode,
+             free_threshold_enabled = EXCLUDED.free_threshold_enabled,
+             free_threshold_min_subtotal_paise = EXCLUDED.free_threshold_min_subtotal_paise,
+             free_threshold_scope = EXCLUDED.free_threshold_scope,
+             updated_at = EXCLUDED.updated_at`,
+          [
+            "default",
+            rules.isActive,
+            rules.primaryState,
+            rules.stepWeightKg,
+            rules.insideStateRatePaise,
+            rules.outsideStateRatePaise,
+            rules.packagingEnabled,
+            rules.packagingMode,
+            rules.packagingAmountPaise,
+            rules.packagingWeightBufferEnabled,
+            rules.packagingWeightBufferKg,
+            rules.gstRatePercent,
+            rules.gstPricingMode,
+            rules.freeThresholdEnabled,
+            rules.freeThresholdMinSubtotalPaise,
+            rules.freeThresholdScope,
+            rules.updatedAt
+          ]
+        );
+        await client.query(`DELETE FROM public.shipping_slab_overrides WHERE rule_id = $1`, ["default"]);
+        for (const ov of rules.slabOverrides) {
+          await client.query(
+            `INSERT INTO public.shipping_slab_overrides (
+               rule_id, slab_index, inside_state_price_paise, outside_state_price_paise
+             ) VALUES ($1, $2, $3, $4)`,
+            ["default", ov.slabIndex, ov.insideStatePricePaise, ov.outsideStatePricePaise]
+          );
+        }
+        await client.query("COMMIT");
+        savedSource = "postgres";
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {
+        });
+        if (!isMissingRelationError(err)) {
+          throw err;
+        }
+      } finally {
+        client.release();
+      }
+    }
+    if (supabaseAdmin) {
+      const currentSettings = await fetchStoreSettingsRow(supabaseAdmin, "admin") || {};
+      const existingMap = currentSettings.delivery_state_prices || {};
+      const cleanExisting = extractCleanStatePrices(existingMap);
+      const preservedMeta = extractInternalStatePriceMeta(existingMap);
+      const nextStateMap = {
+        ...preservedMeta,
+        ...cleanExisting,
+        [rules.primaryState]: rules.isActive ? paiseToRupeeNumber(rules.insideStateRatePaise) : 0,
+        __packagingCharges: {
+          enabled: rules.isActive && rules.packagingEnabled,
+          amount: paiseToRupeeNumber(rules.packagingAmountPaise),
+          label: "Shipping & Packaging",
+          mode: rules.packagingMode,
+          perOrder: rules.packagingMode === "flat_per_order"
+        },
+        __shippingGstRule: {
+          mode: "custom",
+          customRate: rules.gstRatePercent
+        },
+        __shippingPackagingRules: rules
+      };
+      const { error } = await supabaseAdmin.from("store_settings").update({
+        delivery_default_price: rules.isActive ? paiseToRupeeNumber(rules.outsideStateRatePaise) : 0,
+        delivery_state_prices: nextStateMap,
+        updated_at: (/* @__PURE__ */ new Date()).toISOString()
+      }).eq("id", "default");
+      if (error && savedSource !== "postgres") {
+        throw error;
+      }
+    }
+    cachedShippingPackagingRules = rules;
+    cachedShippingPackagingSource = savedSource;
+    notifyStoreDataChanged("catalog-updated");
+    return { source: savedSource };
+  }
+  app.get(
+    "/api/admin/shipping-packaging",
+    requireConsoleAccess("settings_delivery", "view"),
+    async (_req, res) => {
+      try {
+        res.setHeader("Cache-Control", PRIVATE_ADMIN_CACHE_CONTROL);
+        const { rules, source } = await loadShippingPackagingRulesFromDb();
+        res.json({ ok: true, rules, source });
+      } catch (err) {
+        console.error("Load shipping & packaging rules failed:", err);
+        res.status(500).json({ error: "Could not load Shipping & Packaging rules." });
+      }
+    }
+  );
+  app.put(
+    "/api/admin/shipping-packaging",
+    requireConsoleAccess("settings_delivery", "write"),
+    async (req, res) => {
+      try {
+        const payload = req.body && typeof req.body === "object" && "rules" in req.body && req.body.rules ? req.body.rules : req.body;
+        const validation = validateShippingPackagingRules(payload);
+        if (!validation.ok) {
+          res.status(400).json({ error: validation.error });
+          return;
+        }
+        const { source } = await saveShippingPackagingRulesToDb(validation.rules);
+        await flushR2CatalogSync();
+        res.json({ ok: true, rules: validation.rules, source });
+      } catch (err) {
+        console.error("Save shipping & packaging rules failed:", err);
+        res.status(500).json({ error: "Could not save Shipping & Packaging rules." });
+      }
+    }
+  );
+  app.post("/api/shipping/calculate", async (req, res) => {
+    try {
+      const body = req.body || {};
+      const destinationState = String(body.destinationState ?? "").trim().slice(0, 80);
+      const totalWeightKg = Number(body.totalWeightKg ?? 0);
+      const cartSubtotalPaise = Math.round(Number(body.cartSubtotalPaise ?? 0));
+      const totalItemsCount = body.totalItemsCount !== void 0 ? Math.floor(Number(body.totalItemsCount)) : void 0;
+      if (!Number.isFinite(totalWeightKg) || totalWeightKg < 0 || totalWeightKg > 1e3) {
+        res.status(400).json({ error: "totalWeightKg must be between 0 and 1000 kg." });
+        return;
+      }
+      if (!Number.isFinite(cartSubtotalPaise) || cartSubtotalPaise < 0) {
+        res.status(400).json({ error: "cartSubtotalPaise must be a non-negative integer." });
+        return;
+      }
+      if (totalItemsCount !== void 0 && (!Number.isFinite(totalItemsCount) || totalItemsCount < 0 || totalItemsCount > 1e4)) {
+        res.status(400).json({ error: "totalItemsCount must be a non-negative integer." });
+        return;
+      }
+      const { rules, source } = await loadShippingPackagingRulesFromDb();
+      const result = calculateShippingAndPackaging(rules, {
+        destinationState,
+        totalWeightKg,
+        cartSubtotalPaise,
+        totalItemsCount
+      });
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ ok: true, result, rulesActive: rules.isActive, source });
+    } catch (err) {
+      console.error("Shipping & packaging calculation failed:", err);
+      res.status(500).json({ error: "Could not calculate Shipping & Packaging." });
+    }
+  });
   function validateGstCategoryInput(raw, existingRules, existingId) {
     const name = String(raw.name || "").trim().slice(0, 100);
     if (!name || name.length < 2) {
@@ -27654,7 +28737,7 @@ function createApiApp() {
           body: "True Web Push delivered through browser push service. Alerts now work even when minimized or closed.",
           tag: customTag,
           renotify: false,
-          url: "/admin.html#notifications"
+          url: "/admin#notifications"
         },
         targetList
       );
@@ -28153,6 +29236,11 @@ function createApiApp() {
           res.status(400).json({ error: "Unsupported image format. Use JPEG, PNG, WebP, AVIF, or GIF." });
           return;
         }
+        const isValidImageHeader = fmt.ext === "jpg" && buffer.length >= 3 && buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255 || fmt.ext === "png" && buffer.length >= 8 && buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || fmt.ext === "gif" && buffer.length >= 6 && (buffer.subarray(0, 6).toString("ascii") === "GIF87a" || buffer.subarray(0, 6).toString("ascii") === "GIF89a") || fmt.ext === "webp" && buffer.length >= 12 && buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP" || fmt.ext === "avif" && buffer.length >= 12 && buffer.subarray(4, 8).toString("ascii") === "ftyp";
+        if (!isValidImageHeader) {
+          res.status(400).json({ error: "Uploaded file contents do not match the declared image format." });
+          return;
+        }
         const rawScope = String(req.get("x-r2-scope") || "").trim();
         const scope = rawScope === "category" ? "categories" : rawScope === "banner" ? "banners" : rawScope === "signature" ? "signatures" : "products";
         const entityId = String(req.get("x-r2-entity-id") || `${scope}-${Date.now()}`).trim();
@@ -28330,12 +29418,19 @@ Sitemap: ${origin}/sitemap.xml
         "Allow: /api/store/policies",
         "Allow: /api/store/products",
         "Allow: /api/store/youtube-thumb/",
+        "Disallow: /admin",
         "Disallow: /admin.html",
+        "Disallow: /admin-login",
         "Disallow: /admin-login.html",
+        "Disallow: /staff",
         "Disallow: /staff.html",
+        "Disallow: /staff-login",
         "Disallow: /staff-login.html",
+        "Disallow: /my-account",
         "Disallow: /my-account.html",
+        "Disallow: /customer-login",
         "Disallow: /customer-login.html",
+        "Disallow: /tax-invoice",
         "Disallow: /tax-invoice.html",
         "Disallow: /api/store/events",
         "Disallow: /api/",
@@ -28505,11 +29600,11 @@ Sitemap: ${origin}/sitemap.xml
   app.get("/collection.html", (req, res) => {
     const qsIndex = req.originalUrl.indexOf("?");
     const qs = qsIndex >= 0 ? req.originalUrl.slice(qsIndex) : "";
-    res.redirect(301, `/search.html${qs}`);
+    res.redirect(301, `/search${qs}`);
   });
   app.get("/account-deletion", (_req, res) => {
-    const distCandidate = path.resolve(process.cwd(), "dist", "account-deletion.html");
-    const rootCandidate = path.resolve(process.cwd(), "account-deletion.html");
+    const distCandidate = path.resolve(process.cwd(), "dist", "storefront.html");
+    const rootCandidate = path.resolve(process.cwd(), "storefront.html");
     if (fs.existsSync(distCandidate)) {
       res.sendFile(distCandidate);
       return;
@@ -28608,7 +29703,8 @@ Sitemap: ${origin}/sitemap.xml
       const slidesHtml = liveBanners.map((banner, idx) => {
         const dSrc = toCardDisplayImageUrl(resolvePublicSsrImageUrl(banner.imageUrl, siteOrigin));
         const mSrc = toCardDisplayImageUrl(resolvePublicSsrImageUrl(banner.mobileImageUrl, siteOrigin)) || dSrc;
-        const safeHref = escapeHtmlAttrValue(`banner.html?id=${encodeURIComponent(banner.id)}`);
+        const targetHref = banner.productIds && banner.productIds.length === 1 ? `/product?id=${encodeURIComponent(banner.productIds[0])}` : banner.productIds && banner.productIds.length > 1 ? `/banner?id=${encodeURIComponent(banner.id)}` : sanitizeBannerLinkUrl(banner.linkUrl) || `/banner?id=${encodeURIComponent(banner.id)}`;
+        const safeHref = escapeHtmlAttrValue(targetHref);
         const safeTitle = escapeHtmlAttrValue(banner.title || banner.eyebrow || `Banner ${idx + 1}`);
         const safeEyebrow = escapeHtmlAttrValue(banner.eyebrow || "");
         const safeSubtitle = escapeHtmlAttrValue(banner.subtitle || "");
@@ -28809,19 +29905,30 @@ var HTML_PAGE_FILE_BY_PATH = {
   "/products.html": "storefront.html",
   "/product": "storefront.html",
   "/product.html": "storefront.html",
-  // Phase 3 & 4 legacy standalone HTML pages (untouched until converted)
-  "/place-order.html": "place-order.html",
-  "/tax-invoice.html": "tax-invoice.html",
-  "/wishlist.html": "wishlist.html",
-  "/my-orders.html": "my-orders.html",
-  "/my-account.html": "my-account.html",
-  "/policies.html": "policies.html",
-  "/account-deletion.html": "account-deletion.html",
-  "/customer-login.html": "customer-login.html",
-  "/staff-login.html": "staff-login.html",
-  "/staff.html": "staff.html",
-  "/admin-login.html": "admin-login.html",
-  "/admin.html": "admin.html"
+  "/wishlist": "storefront.html",
+  "/wishlist.html": "storefront.html",
+  "/policies": "storefront.html",
+  "/policies.html": "storefront.html",
+  "/account-deletion": "storefront.html",
+  "/account-deletion.html": "storefront.html",
+  "/staff-login": "storefront.html",
+  "/staff-login.html": "storefront.html",
+  "/staff": "storefront.html",
+  "/staff.html": "storefront.html",
+  "/admin-login": "storefront.html",
+  "/admin-login.html": "storefront.html",
+  "/my-account": "storefront.html",
+  "/my-account.html": "storefront.html",
+  "/customer-login": "storefront.html",
+  "/customer-login.html": "storefront.html",
+  "/tax-invoice": "storefront.html",
+  "/tax-invoice.html": "storefront.html",
+  "/my-orders": "storefront.html",
+  "/my-orders.html": "storefront.html",
+  "/place-order": "storefront.html",
+  "/place-order.html": "storefront.html",
+  "/admin": "storefront.html",
+  "/admin.html": "storefront.html"
 };
 function resolveHtmlPageFile(reqPath) {
   if (HTML_PAGE_FILE_BY_PATH[reqPath]) return HTML_PAGE_FILE_BY_PATH[reqPath];
@@ -28935,7 +30042,7 @@ async function startServer() {
         const rawHtml = fs.readFileSync(filePath, "utf8");
         const withSocialUrls = rewriteHtmlSocialUrls(rawHtml, origin);
         let finalHtml = await maybeInjectProductSocialMeta(withSocialUrls, req, origin);
-        if (fileName === "index.html" && typeof app.locals.injectLiveHomepageHtml === "function") {
+        if (fileName === "storefront.html" && (req.path === "/" || req.path === "/index.html") && typeof app.locals.injectLiveHomepageHtml === "function") {
           finalHtml = await app.locals.injectLiveHomepageHtml(finalHtml, origin);
         }
         res.status(200).set({
@@ -28983,7 +30090,7 @@ async function startServer() {
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
         const withSocialUrls = rewriteHtmlSocialUrls(transformed, origin);
         let finalHtml = await maybeInjectProductSocialMeta(withSocialUrls, req, origin);
-        if (fileName === "index.html" && typeof app.locals.injectLiveHomepageHtml === "function") {
+        if (fileName === "storefront.html" && (req.path === "/" || req.path === "/index.html") && typeof app.locals.injectLiveHomepageHtml === "function") {
           finalHtml = await app.locals.injectLiveHomepageHtml(finalHtml, origin);
         }
         res.status(200).set({ "Content-Type": "text/html; charset=utf-8" }).end(finalHtml);

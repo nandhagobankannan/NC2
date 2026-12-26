@@ -413,6 +413,33 @@ export const AdminOrderDetailModal: React.FC<AdminOrderDetailModalProps> = ({
                       <span className="tabular-nums">₹{formatInrPlain(order.deliveryCharge)}</span>
                     </div>
                   )}
+                  {session.role === 'admin' && (() => {
+                    const sc = order.gstBreakdown?.shippingCalculation;
+                    const weightGrams = Number(order.gstBreakdown?.totalWeightGrams || 0);
+                    if (!sc && weightGrams <= 0) return null;
+                    return (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-600 bg-ivory border border-stonewarm/70 rounded-lg px-2.5 py-1.5 tabular-nums">
+                        <span>
+                          Total Weight:{' '}
+                          <strong className="text-stone-800">
+                            {sc ? sc.effectiveWeightKg.toFixed(2) : (weightGrams / 1000).toFixed(2)} kg
+                          </strong>
+                          {sc && sc.bufferAppliedKg > 0 && (
+                            <span className="text-stone-500">
+                              {' '}({sc.rawWeightKg.toFixed(2)} + {sc.bufferAppliedKg.toFixed(2)} kg pack)
+                            </span>
+                          )}
+                        </span>
+                        {sc && (
+                          <span className="text-[#431067] font-medium">
+                            {sc.freeThresholdApplied
+                              ? 'Free shipping applied'
+                              : `${sc.slabUnits} slab${sc.slabUnits === 1 ? '' : 's'} · ${sc.isPrimaryState ? 'In-state' : 'Out-of-state'}`}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                   <div className="flex justify-between text-sm font-bold text-stone-900 pt-1">
                     <span>Order Total</span>
                     <span className="tabular-nums">₹{formatInrPlain(order.subtotal)}</span>

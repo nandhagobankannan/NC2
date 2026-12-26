@@ -212,7 +212,12 @@ export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
         if (mode === 'offer-zone') params.set('offer_zone', '1');
         const res = await apiFetch<StoreProductsResponse>(`/api/store/products?${params.toString()}`);
         if (!cancelled && res && Array.isArray(res.products)) {
-          setServerProducts(res.products.filter((p) => !p.hidden));
+          const hiddenSet = new Set(hiddenCategories.map((k) => k.trim().toLowerCase()));
+          setServerProducts(
+            res.products.filter(
+              (p) => !p.hidden && !hiddenSet.has(`${p.category}::${p.subcategory}`.toLowerCase())
+            )
+          );
           setServerPage(res.pagination?.page || 1);
           setServerHasMore(Boolean(res.pagination?.hasMore));
         }
@@ -226,7 +231,7 @@ export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
     return () => {
       cancelled = true;
     };
-  }, [dbConfigured, mode]);
+  }, [dbConfigured, mode, hiddenCategories]);
 
   const handleLoadMore = async () => {
     if (!serverHasMore || serverLoading) return;
@@ -239,9 +244,15 @@ export const CatalogPage: React.FC<{ mode: CatalogMode }> = ({ mode }) => {
       if (mode === 'offer-zone') params.set('offer_zone', '1');
       const res = await apiFetch<StoreProductsResponse>(`/api/store/products?${params.toString()}`);
       if (res && Array.isArray(res.products)) {
+        const hiddenSet = new Set(hiddenCategories.map((k) => k.trim().toLowerCase()));
         setServerProducts((prev) => {
           const existing = new Set((prev || []).map((p) => p.id));
-          const fresh = res.products.filter((p) => !p.hidden && !existing.has(p.id));
+          const fresh = res.products.filter(
+            (p) =>
+              !p.hidden &&
+              !existing.has(p.id) &&
+              !hiddenSet.has(`${p.category}::${p.subcategory}`.toLowerCase())
+          );
           return [...(prev || []), ...fresh];
         });
         setServerPage(res.pagination?.page || nextPage);

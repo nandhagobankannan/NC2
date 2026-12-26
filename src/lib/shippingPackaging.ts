@@ -204,6 +204,37 @@ export function parseRupeesToPaise(val: unknown): number {
 }
 
 /**
+ * Returns GST-inclusive delivery and packaging amounts in rupees from a
+ * ShippingCalculationResult so downstream GST-inclusive invoice/checkout math
+ * matches `combinedChargePaise` to the exact paisa even in `exclusive` mode.
+ */
+export function toInclusiveRupeeSplit(result: ShippingCalculationResult): {
+  deliveryCharge: number;
+  packagingCharge: number;
+  combinedCharge: number;
+} {
+  const baseTotal = result.combinedShippingAndPackagingPaise;
+  const inclusiveTotal = result.combinedChargePaise;
+  if (baseTotal <= 0 || inclusiveTotal <= 0) {
+    return { deliveryCharge: 0, packagingCharge: 0, combinedCharge: 0 };
+  }
+  if (result.gstPricingMode !== 'exclusive' || inclusiveTotal === baseTotal) {
+    return {
+      deliveryCharge: paiseToRupeeNumber(result.deliveryChargePaise),
+      packagingCharge: paiseToRupeeNumber(result.packagingChargePaise),
+      combinedCharge: paiseToRupeeNumber(inclusiveTotal),
+    };
+  }
+  const deliveryInclusivePaise = Math.round((result.deliveryChargePaise * inclusiveTotal) / baseTotal);
+  const packagingInclusivePaise = inclusiveTotal - deliveryInclusivePaise;
+  return {
+    deliveryCharge: paiseToRupeeNumber(deliveryInclusivePaise),
+    packagingCharge: paiseToRupeeNumber(packagingInclusivePaise),
+    combinedCharge: paiseToRupeeNumber(inclusiveTotal),
+  };
+}
+
+/**
  * Exact-paisa Shipping & Packaging calculation engine.
  * All monetary amounts are strictly integer paise.
  */

@@ -1,3 +1,5 @@
+import type { ShippingCalculationResult } from '../../lib/shippingPackaging';
+
 export type AdminConsoleRole = 'admin' | 'staff';
 
 export type AdminTabKey =
@@ -107,6 +109,7 @@ export interface AdminOrderItem {
   image_url?: string;
   imageUrl?: string;
   image?: string;
+  weight_grams?: number;
 }
 
 export interface AdminOrderDispatchDetails {
@@ -198,6 +201,11 @@ export interface AdminOrderSummary {
   assignedAt?: string | null;
   activityLog?: AdminOrderActivityLogEntry[];
   items?: AdminOrderItem[];
+  gstBreakdown?: {
+    totalWeightGrams?: number;
+    shippingCalculation?: ShippingCalculationResult | null;
+    [key: string]: unknown;
+  } | null;
   createdAt?: string;
 }
 
@@ -224,6 +232,12 @@ export interface AdminProductSummary {
   out_of_stock?: boolean;
   image_url?: string;
   images?: string[];
+  color_variants?: string[];
+  weight_grams?: number;
+  saree_length?: string;
+  with_blouse?: boolean;
+  hidden?: boolean;
+  published?: boolean;
   created_at?: string;
   updated_at?: string;
 }

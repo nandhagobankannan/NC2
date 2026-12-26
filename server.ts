@@ -23,7 +23,9 @@ import {
   DEFAULT_SHIPPING_PACKAGING_RULES,
   calculateShippingAndPackaging,
   paiseToRupeeNumber,
+  toInclusiveRupeeSplit,
   validateShippingPackagingRules,
+  type ShippingCalculationResult,
   type ShippingPackagingRules,
   type ShippingSlabOverride,
 } from './src/lib/shippingPackaging.ts';
@@ -4545,6 +4547,8 @@ interface GstOrderBreakdownResult {
     originalItemsTotal?: number;
     discountSavingsTotal?: number;
   };
+  totalWeightGrams?: number;
+  shippingCalculation?: ShippingCalculationResult | null;
 }
 
 function resolveItemGstRateForRule(
@@ -5336,10 +5340,13 @@ function normalizeServerProduct(raw: Record<string, unknown>, usedSkus?: Set<str
     const val = Number(rawSizeStock[sz]);
     size_stock[sz] = Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
   });
+  const hasMatchingSizeStockKey = sizes.some((sz) =>
+    Object.prototype.hasOwnProperty.call(rawSizeStock, sz)
+  );
   if (
     Object.values(size_stock).every((v) => v === 0) &&
     Number(raw.stock_quantity) > 0 &&
-    !raw.size_stock
+    !hasMatchingSizeStockKey
   ) {
     size_stock[sizes[0]] = Math.floor(Number(raw.stock_quantity));
   }
@@ -5436,6 +5443,11 @@ function normalizeServerProduct(raw: Record<string, unknown>, usedSkus?: Set<str
   const gst_category_id = rawGstCat || inferDefaultGstCategoryId(category, id);
   const rawHsn = String(raw.hsn_code ?? raw.hsnCode ?? '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 16);
   const hsn_code = rawHsn || defaultHsnForGstCategory(gst_category_id, category);
+  const rawWeightGrams = Number(raw.weight_grams ?? raw.weightGrams);
+  const weight_grams =
+    Number.isFinite(rawWeightGrams) && rawWeightGrams > 0
+      ? Math.min(100000, Math.round(rawWeightGrams))
+      : 0;
 
   return {
     id,
@@ -5462,6 +5474,7 @@ function normalizeServerProduct(raw: Record<string, unknown>, usedSkus?: Set<str
     with_blouse,
     gst_category_id,
     hsn_code,
+    weight_grams,
     review_average,
     review_count,
     out_of_stock: Boolean(raw.out_of_stock) || stock_quantity <= 0,
@@ -16456,6 +16469,7 @@ let productsGstCategoryColumnSupported = true;
 let productsHsnCodeColumnSupported = true;
 let productsCostPriceColumnSupported = true;
 let productsCostGstModeColumnSupported = true;
+let productsWeightGramsColumnSupported = true;
 let gstCategoriesTableSupported = true;
 
 function getProductColumns(kind: 'list' | 'detail'): '*' {
@@ -16576,6 +16590,10 @@ function detectAndDisableUnsupportedProductColumn(err: unknown): boolean {
     productsCostGstModeColumnSupported = false;
     changed = true;
   }
+  if (productsWeightGramsColumnSupported && isMissingColumnNamedError(err, 'weight_grams')) {
+    productsWeightGramsColumnSupported = false;
+    changed = true;
+  }
   return changed;
 }
 
@@ -16615,6 +16633,9 @@ function stripUnsupportedProductFields<T extends Record<string, unknown>>(row: T
   }
   if (!productsCostGstModeColumnSupported) {
     delete next.cost_gst_mode;
+  }
+  if (!productsWeightGramsColumnSupported) {
+    delete next.weight_grams;
   }
   return next;
 }
@@ -16777,6 +16798,78 @@ async function persistFallbackProductGstUpdates(
   }
 }
 
+let latestFallbackProductWeightsMap: Record<string, number> = {};
+
+function extractFallbackProductWeightsMap(
+  settingsRow: Record<string, unknown> | null | undefined
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  const stateMap =
+    settingsRow && settingsRow.delivery_state_prices && typeof settingsRow.delivery_state_prices === 'object'
+      ? (settingsRow.delivery_state_prices as Record<string, unknown>)
+      : {};
+  const rawMap = stateMap.__productWeightsMap;
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+    latestFallbackProductWeightsMap = out;
+    return out;
+  }
+  Object.entries(rawMap as Record<string, unknown>).forEach(([pid, val]) => {
+    const num = Number(val);
+    if (pid && Number.isFinite(num) && num > 0) {
+      out[pid] = Math.min(100000, Math.round(num));
+    }
+  });
+  latestFallbackProductWeightsMap = out;
+  return out;
+}
+
+async function persistFallbackProductWeightsUpdates(
+  updates: Record<string, number | null>
+): Promise<void> {
+  if (!supabaseAdmin) return;
+  const entries = Object.entries(updates);
+  if (entries.length === 0) return;
+  try {
+    const settingsRow = await fetchStoreSettingsRow(supabaseAdmin, 'admin');
+    const existingMap =
+      settingsRow.delivery_state_prices && typeof settingsRow.delivery_state_prices === 'object'
+        ? { ...(settingsRow.delivery_state_prices as Record<string, unknown>) }
+        : {};
+    const nextFb = { ...extractFallbackProductWeightsMap(settingsRow) };
+    let changed = false;
+    for (const [pid, weightVal] of entries) {
+      const cleanPid = String(pid || '').trim();
+      if (!cleanPid) continue;
+      const num = weightVal !== null ? Math.min(100000, Math.round(Number(weightVal) || 0)) : 0;
+      if (num > 0) {
+        if (nextFb[cleanPid] !== num) {
+          nextFb[cleanPid] = num;
+          changed = true;
+        }
+      } else if (nextFb[cleanPid] !== undefined) {
+        delete nextFb[cleanPid];
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    if (Object.keys(nextFb).length > 0) {
+      existingMap.__productWeightsMap = nextFb;
+    } else {
+      delete existingMap.__productWeightsMap;
+    }
+    latestFallbackProductWeightsMap = nextFb;
+    const { error: fbUpdateErr } = await supabaseAdmin
+      .from('store_settings')
+      .update({ delivery_state_prices: existingMap, updated_at: new Date().toISOString() })
+      .eq('id', 'default');
+    if (fbUpdateErr) {
+      console.warn('[Products] Fallback weights map save warning:', fbUpdateErr.message);
+    }
+  } catch (err) {
+    console.warn('[Products] Fallback weights map update skipped:', err instanceof Error ? err.message : err);
+  }
+}
+
 function mergeFallbackProductImagesRow(
   row: Record<string, unknown>,
   fallbackMap: Record<string, string[]>,
@@ -16835,6 +16928,11 @@ function mergeFallbackProductImagesRow(
     if ((!nextRow.hsn_code || String(nextRow.hsn_code).trim() === '') && fbGst.hsn_code) {
       nextRow = { ...nextRow, hsn_code: fbGst.hsn_code };
     }
+  }
+  const activeWeight = pid ? latestFallbackProductWeightsMap[pid] : undefined;
+  const currentWeightNum = Number(nextRow.weight_grams ?? nextRow.weightGrams);
+  if ((!Number.isFinite(currentWeightNum) || currentWeightNum <= 0) && activeWeight && activeWeight > 0) {
+    nextRow = { ...nextRow, weight_grams: activeWeight };
   }
   return nextRow;
 }
@@ -18708,6 +18806,7 @@ export function createApiApp(): express.Express {
       sellerTaxProfile?: SellerTaxProfile;
       shippingGstRule?: ShippingGstRule;
       packagingCharges?: PackagingChargeSettings;
+      shippingPackagingRules?: ShippingPackagingRules;
       deliveryCharges: {
         defaultPrice: number;
         statePrices: Record<string, unknown>;
@@ -19572,6 +19671,7 @@ export function createApiApp(): express.Express {
       fallbackName?: string;
       deleteProducts?: boolean;
       hiddenCategories?: string[];
+      unhideProductIds?: string[];
     }
   ): void {
     storeVersion += 1;
@@ -19638,6 +19738,11 @@ export function createApiApp(): express.Express {
               : p
           );
         }
+      } else if (action === 'visibility' && Array.isArray(payload.unhideProductIds) && payload.unhideProductIds.length > 0) {
+        const unhideSet = new Set(payload.unhideProductIds);
+        nextProducts = data.products.map((p) =>
+          unhideSet.has(p.id) ? { ...p, hidden: false } : p
+        );
       }
 
       return {
@@ -19944,6 +20049,7 @@ export function createApiApp(): express.Express {
       const fallbackOfferZoneSet = extractFallbackOfferZoneSet(settingsRow as Record<string, unknown>);
       const fallbackSareeAttrsMap = extractFallbackSareeAttrsMap(settingsRow as Record<string, unknown>);
       const fallbackGstMap = extractFallbackProductGstMap(settingsRow as Record<string, unknown>);
+      extractFallbackProductWeightsMap(settingsRow as Record<string, unknown>);
       const youtubeShorts = extractYoutubeShortsFromSettingsRow(settingsRow as Record<string, unknown>);
       const homeBanners = extractHomeBannersFromSettingsRow(settingsRow as Record<string, unknown>);
       const prodRows = (productsRes.data || []) as Array<Record<string, unknown>>;
@@ -20123,6 +20229,7 @@ export function createApiApp(): express.Express {
           sellerTaxProfile: extractSellerTaxProfileFromSettingsRow(settingsRow as Record<string, unknown>),
           shippingGstRule: extractShippingGstRuleFromSettingsRow(settingsRow as Record<string, unknown>),
           packagingCharges: extractPackagingChargesFromSettingsRow(settingsRow as Record<string, unknown>),
+          shippingPackagingRules: (await loadShippingPackagingRulesFromDb()).rules,
           deliveryCharges: {
             defaultPrice: Math.max(0, Number(settingsRow.delivery_default_price) || 0),
             statePrices: extractCleanStatePrices(settingsRow.delivery_state_prices),
@@ -20248,6 +20355,7 @@ export function createApiApp(): express.Express {
       const fallbackCostPricesMap = extractFallbackProductCostPricesMap(settingsRow as Record<string, unknown>);
       const fallbackCostGstModesMap = extractFallbackProductCostGstModeMap(settingsRow as Record<string, unknown>);
       const fallbackGstMap = extractFallbackProductGstMap(settingsRow as Record<string, unknown>);
+      extractFallbackProductWeightsMap(settingsRow as Record<string, unknown>);
       const prodRows = (productsRes.data || []) as Array<Record<string, unknown>>;
       const orderRows = (ordersRes.data || []) as Array<Record<string, unknown>>;
       const prodTotal = productsRes.count ?? prodRows.length;
@@ -21320,7 +21428,11 @@ export function createApiApp(): express.Express {
           ...publicNorm,
           review_average: revSummary.average,
           review_count: revSummary.count,
-          hidden: visibility.hiddenProducts.includes(norm.id),
+          hidden:
+            visibility.hiddenProducts.includes(norm.id) ||
+            visibility.hiddenCategories.some(
+              (k) => k.trim().toLowerCase() === `${norm.category}::${norm.subcategory}`.toLowerCase()
+            ),
         },
         restockLookup
       );
@@ -22206,6 +22318,7 @@ export function createApiApp(): express.Express {
           const fallbackOfferZoneSet = extractFallbackOfferZoneSet(settingsRow);
           const fallbackSareeAttrsMap = extractFallbackSareeAttrsMap(settingsRow);
           const fallbackGstMap = extractFallbackProductGstMap(settingsRow);
+          extractFallbackProductWeightsMap(settingsRow);
           freshRows.forEach((row) => {
             const mergedRow = mergeFallbackProductImagesRow(
               row,
@@ -22345,8 +22458,40 @@ export function createApiApp(): express.Express {
       const customerBillingAddress = String(body.customerBillingAddress || '').trim().slice(0, 300);
 
       const totalCalcUnits = calcItems.reduce((sum, it) => sum + Math.max(1, Number(it.quantity) || 1), 0);
+      const totalWeightGrams = rawItems.reduce((sum, rawIt) => {
+        const rec = (rawIt && typeof rawIt === 'object' ? rawIt : {}) as Record<string, unknown>;
+        const prodId = String(rec.id || rec.productId || '').trim();
+        const qty = Math.max(1, Math.min(99, Math.floor(Number(rec.quantity ?? rec.qty) || 1)));
+        const prod = prodId ? productMap.get(prodId) : undefined;
+        const unitGrams = prod
+          ? Math.max(0, Math.round(Number(prod.weight_grams) || 0))
+          : usingDbFallback
+            ? Math.max(0, Math.round(Number(rec.weight_grams ?? rec.weightGrams) || 0))
+            : 0;
+        return sum + unitGrams * qty;
+      }, 0);
+      const itemsSubtotalInclusive = calcItems.reduce(
+        (sum, it) => sum + Math.max(0, Number(it.inclusiveUnitPrice) || 0) * Math.max(1, Number(it.quantity) || 1),
+        0
+      );
+
       let packagingCharge = computePackagingChargeAmount(packagingCharges, totalCalcUnits);
-      if (usingDbFallback && body.packagingCharge !== undefined) {
+      let shippingCalculation: ReturnType<typeof calculateShippingAndPackaging> | null = null;
+      const loadedShippingRules = await loadShippingPackagingRulesFromDb().catch(() => ({
+        rules: DEFAULT_SHIPPING_PACKAGING_RULES,
+        source: 'default' as const,
+      }));
+      if (loadedShippingRules.rules.isActive && totalWeightGrams > 0) {
+        shippingCalculation = calculateShippingAndPackaging(loadedShippingRules.rules, {
+          destinationState: effectiveShippingState,
+          totalWeightKg: totalWeightGrams / 1000,
+          cartSubtotalPaise: Math.round(itemsSubtotalInclusive * 100),
+          totalItemsCount: totalCalcUnits,
+        });
+        const split = toInclusiveRupeeSplit(shippingCalculation);
+        deliveryCharge = split.deliveryCharge;
+        packagingCharge = split.packagingCharge;
+      } else if (usingDbFallback && body.packagingCharge !== undefined) {
         const clientPkg = Number(body.packagingCharge);
         if (Number.isFinite(clientPkg) && clientPkg >= 0 && clientPkg <= 50000) {
           packagingCharge = Math.round(clientPkg * 100) / 100;
@@ -22373,6 +22518,9 @@ export function createApiApp(): express.Express {
         sellerTaxProfile,
         shippingGstRule,
         packagingCharges,
+        shippingPackagingRules: loadedShippingRules.rules,
+        totalWeightGrams,
+        shippingCalculation,
         gstCategories,
         ...breakdown,
       });
@@ -23038,6 +23186,7 @@ export function createApiApp(): express.Express {
       const fallbackOfferZoneSet = extractFallbackOfferZoneSet(settingsRow);
       const fallbackSareeAttrsMap = extractFallbackSareeAttrsMap(settingsRow);
       const fallbackGstMap = extractFallbackProductGstMap(settingsRow);
+      extractFallbackProductWeightsMap(settingsRow);
       const cachedProductById = new Map<string, StoreListProduct>();
       (storeBootstrapCache?.data.products || adminBootstrapCache?.data.products || []).forEach((p) => {
         cachedProductById.set(p.id, p);
@@ -23119,6 +23268,7 @@ export function createApiApp(): express.Express {
           lineTotal,
           gstCategoryId: prod.gst_category_id,
           hsnCode: prod.hsn_code,
+          weight_grams: Math.max(0, Math.round(Number(prod.weight_grams) || 0)),
           image_url: primaryProdImg && !primaryProdImg.startsWith('data:') ? primaryProdImg : '',
         });
       }
@@ -23178,11 +23328,31 @@ export function createApiApp(): express.Express {
           : {};
       const stateRate = Number(statePrices[deliveryState]);
       const defaultRate = Math.max(0, Number(settingsRow.delivery_default_price) || 0);
-      const deliveryCharge = Number.isFinite(stateRate) && stateRate >= 0 ? Math.round(stateRate) : defaultRate;
+      let deliveryCharge = Number.isFinite(stateRate) && stateRate >= 0 ? Math.round(stateRate) : defaultRate;
       const sellerTaxProfile = extractSellerTaxProfileFromSettingsRow(settingsRow);
       const shippingGstRule = extractShippingGstRuleFromSettingsRow(settingsRow);
       const packagingCharges = extractPackagingChargesFromSettingsRow(settingsRow);
-      const packagingCharge = computePackagingChargeAmount(packagingCharges, totalUnits);
+      let packagingCharge = computePackagingChargeAmount(packagingCharges, totalUnits);
+      const totalOrderWeightGrams = validatedItems.reduce(
+        (sum, vi) => sum + Math.max(0, Math.round(Number(vi.weight_grams) || 0)) * Math.max(1, Number(vi.quantity) || 1),
+        0
+      );
+      const loadedShippingRules = await loadShippingPackagingRulesFromDb().catch(() => ({
+        rules: DEFAULT_SHIPPING_PACKAGING_RULES,
+        source: 'default' as const,
+      }));
+      let orderShippingCalculation: ShippingCalculationResult | null = null;
+      if (loadedShippingRules.rules.isActive && totalOrderWeightGrams > 0) {
+        orderShippingCalculation = calculateShippingAndPackaging(loadedShippingRules.rules, {
+          destinationState: deliveryState,
+          totalWeightKg: totalOrderWeightGrams / 1000,
+          cartSubtotalPaise: Math.round(itemsSubtotal * 100),
+          totalItemsCount: totalUnits,
+        });
+        const split = toInclusiveRupeeSplit(orderShippingCalculation);
+        deliveryCharge = split.deliveryCharge;
+        packagingCharge = split.packagingCharge;
+      }
       const combinedDeliveryPackaging = Number((deliveryCharge + packagingCharge).toFixed(2));
 
       const gstBreakdown = calculateGstOrderBreakdown({
@@ -23209,6 +23379,12 @@ export function createApiApp(): express.Express {
         gstCategories,
         shippingGstRule,
       });
+      if (totalOrderWeightGrams > 0) {
+        gstBreakdown.totalWeightGrams = totalOrderWeightGrams;
+      }
+      if (orderShippingCalculation) {
+        gstBreakdown.shippingCalculation = orderShippingCalculation;
+      }
       validatedItems.forEach((vi, idx) => {
         const gstLine = gstBreakdown.items[idx];
         if (gstLine) {
@@ -31055,6 +31231,10 @@ export function createApiApp(): express.Express {
         });
         rawSettingsCache = null;
       }
+      if (!productsWeightGramsColumnSupported && normalized.weight_grams > 0) {
+        await persistFallbackProductWeightsUpdates({ [normalized.id]: normalized.weight_grams });
+        rawSettingsCache = null;
+      }
       await syncProductImagesTable(normalized.id, normalized.images);
       const isNewHidden = body.hidden === true || body.published === false;
       if (isNewHidden) {
@@ -31081,6 +31261,7 @@ export function createApiApp(): express.Express {
         ...(!productsHsnCodeColumnSupported ? { hsn_code: normalized.hsn_code } : {}),
         ...(!productsCostPriceColumnSupported ? { cost_price: normalized.cost_price } : {}),
         ...(!productsCostGstModeColumnSupported ? { cost_gst_mode: normalized.cost_gst_mode } : {}),
+        ...(!productsWeightGramsColumnSupported ? { weight_grams: normalized.weight_grams } : {}),
       });
       const savedProduct = { ...savedBaseProduct, hidden: isNewHidden };
       const updatedMs = toTsMs(insertedRec.updated_at) || toTsMs(insertedRec.created_at);
@@ -31311,6 +31492,15 @@ export function createApiApp(): express.Express {
           : [];
       }
 
+      if (
+        body.stock_quantity !== undefined &&
+        body.size_stock === undefined &&
+        String(baseRecord.category || '').toLowerCase() === 'saree'
+      ) {
+        const nextSareeQty = Math.max(0, Math.floor(Number(body.stock_quantity) || 0));
+        baseRecord.size_stock = { Standard: nextSareeQty };
+      }
+
       const merged = normalizeServerProduct(baseRecord);
       const offloadedGallery = await offloadProductGalleryToR2(merged.id, merged.images);
       merged.images = offloadedGallery.images;
@@ -31373,6 +31563,7 @@ export function createApiApp(): express.Express {
         ...(productsHsnCodeColumnSupported ? { hsn_code: merged.hsn_code } : {}),
         ...(productsCostPriceColumnSupported ? { cost_price: merged.cost_price } : {}),
         ...(productsCostGstModeColumnSupported ? { cost_gst_mode: merged.cost_gst_mode } : {}),
+        ...(productsWeightGramsColumnSupported ? { weight_grams: merged.weight_grams } : {}),
         out_of_stock: merged.out_of_stock,
         updated_at: new Date().toISOString(),
       };
@@ -31470,6 +31661,15 @@ export function createApiApp(): express.Express {
         });
         rawSettingsCache = null;
       }
+      if (
+        !productsWeightGramsColumnSupported &&
+        (body.weight_grams !== undefined || body.weightGrams !== undefined)
+      ) {
+        await persistFallbackProductWeightsUpdates({
+          [productId]: merged.weight_grams > 0 ? merged.weight_grams : null,
+        });
+        rawSettingsCache = null;
+      }
       await syncProductImagesTable(productId, merged.images);
       const savedRec = data as Record<string, unknown>;
       const savedBase = normalizeServerProduct({
@@ -31483,6 +31683,7 @@ export function createApiApp(): express.Express {
         ...(!productsHsnCodeColumnSupported ? { hsn_code: merged.hsn_code } : {}),
         ...(!productsCostPriceColumnSupported ? { cost_price: merged.cost_price } : {}),
         ...(!productsCostGstModeColumnSupported ? { cost_gst_mode: merged.cost_gst_mode } : {}),
+        ...(!productsWeightGramsColumnSupported ? { weight_grams: merged.weight_grams } : {}),
       });
       const settingsForVisCheck = fetchedSettings || fallbackSettingsRow || rawSettingsCache?.row || null;
       const prevProductHidden =
@@ -32213,19 +32414,46 @@ export function createApiApp(): express.Express {
       const type = req.body?.type === 'saree' ? 'saree' : 'blouse';
       const name = String(req.body?.name || '').trim();
       const hidden = Boolean(req.body?.hidden);
+      const publishProducts = !hidden && Boolean(req.body?.publishProducts);
       if (!name) {
         res.status(400).json({ error: 'Category name is required.' });
         return;
       }
       const catKey = `${type}::${name}`;
+      const catKeyLower = catKey.toLowerCase();
       const currentSettings = await getCachedAdminSettingsRow();
       const vis = extractVisibilityFromSettingsRow(currentSettings);
       const nextHiddenCats = hidden
         ? sanitizeVisibilityList([...vis.hiddenCategories, catKey])
-        : vis.hiddenCategories.filter((k) => k !== catKey);
+        : vis.hiddenCategories.filter(
+            (k) => k.trim().toLowerCase() !== catKeyLower && k.trim().toLowerCase() !== name.toLowerCase()
+          );
+
+      let nextHiddenProds = vis.hiddenProducts;
+      let unhideProductIds: string[] = [];
+      if (publishProducts && vis.hiddenProducts.length > 0) {
+        const catProdsRes = await supabaseAdmin
+          .from('products')
+          .select('id')
+          .eq('category', type)
+          .eq('subcategory', name)
+          .limit(2000);
+        if (catProdsRes.error) throw catProdsRes.error;
+        const catProdIds = new Set(
+          ((catProdsRes.data || []) as Array<{ id?: unknown }>)
+            .map((r) => String(r.id || '').trim())
+            .filter(Boolean)
+        );
+        unhideProductIds = vis.hiddenProducts.filter((id) => catProdIds.has(id));
+        if (unhideProductIds.length > 0) {
+          const unhideSet = new Set(unhideProductIds);
+          nextHiddenProds = vis.hiddenProducts.filter((id) => !unhideSet.has(id));
+        }
+      }
+
       const nextVis: StoreVisibilityState = {
         hiddenCategories: nextHiddenCats,
-        hiddenProducts: vis.hiddenProducts,
+        hiddenProducts: nextHiddenProds,
       };
       await persistVisibilityUpdate(currentSettings, nextVis);
 
@@ -32233,9 +32461,16 @@ export function createApiApp(): express.Express {
         type,
         name,
         hiddenCategories: nextVis.hiddenCategories,
+        ...(unhideProductIds.length > 0 ? { unhideProductIds } : {}),
       });
       await flushR2CatalogSync();
-      res.json({ ok: true, hiddenCategories: nextVis.hiddenCategories, storeVersion, adminVersion });
+      res.json({
+        ok: true,
+        hiddenCategories: nextVis.hiddenCategories,
+        publishedProductsCount: unhideProductIds.length,
+        storeVersion,
+        adminVersion,
+      });
     } catch (err) {
       console.error('Update category visibility failed:', err);
       res.status(500).json({ error: 'Could not update category visibility in Supabase.' });
